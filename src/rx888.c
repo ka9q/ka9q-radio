@@ -98,6 +98,9 @@ struct sdrstate {
   uint64_t zero_filled;         // zeros written in place of samples failed or short transfers lost
   unsigned long last_success_count, last_failure_count, last_short_count; // at the last rate line
   uint64_t last_zero_filled;    // at the last rate line
+  bool fx3_stats;               // firmware answers GETSTATS (W1EUJ/ringof 2.3+; SDDC 2.2 does not)
+  bool fx3_stats_init;          // a baseline GETSTATS read has been taken since streaming began
+  uint32_t last_pib_errors, last_stream_faults, last_boot_count; // at the last rate line
 
   // RF Hardware
   float high_threshold;
@@ -167,7 +170,7 @@ static float val2gain(int g);
 static int gain2val(float gain);
 static void *proc_rx888(void *arg);
 static void *agc_rx888(void *arg);
-
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count);
 static double rx888_set_tuner_frequency(struct sdrstate *sdr,double frequency);
 // Read one Si5351 register over I2C (reg# is silicon-defined → version-proof).
 static inline int si5351_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
@@ -746,17 +749,47 @@ static void *agc_rx888(void *arg){
       sdr->last_sample_count = frontend->samples;
       bool const log_rate = ((sdr->clock_step_logging && sdr->clock_rate_log)
 			     || fabs(error) > 0.01 || sdr->message_posted);
+      // The FX3's own counters, read once a minute. A PIB error means the FX3 had nowhere
+      // to put ADC samples and dropped them; the count says THAT samples went, not how many.
+      // The rate line carries the minute's PIB errors, or "n/a" when nobody counted them
+      // (firmware without GETSTATS, the first minute's baseline read, or a read that failed).
+      char fx3_note[24] = "n/a";
+      if(sdr->fx3_stats){
+	uint32_t pib,faults,boot;
+	uint16_t arg;
+	if(rx888_getstats(sdr,&pib,&arg,&faults,&boot) == 0){
+	  if(sdr->fx3_stats_init){
+	    // A firmware reset (boot count moved) or a new STARTFX3 restarts the counters from zero
+	    bool const reset = boot != sdr->last_boot_count || pib < sdr->last_pib_errors
+	      || faults < sdr->last_stream_faults;
+	    uint32_t const d_pib = reset ? pib : pib - sdr->last_pib_errors;
+	    uint32_t const d_faults = reset ? faults : faults - sdr->last_stream_faults;
+	    if(d_pib != 0 || d_faults != 0 || boot != sdr->last_boot_count)
+	      fprintf(stderr,"RX888 FX3 reports PIB errors +%" PRIu32 " (last arg 0x%04x), streaming faults +%" PRIu32
+		      ", boot count %" PRIu32 "%s -- %s\n",
+		      d_pib, (unsigned)arg, d_faults, boot,
+		      boot != sdr->last_boot_count ? " (CHANGED: firmware reset)" : "",
+		      d_pib != 0 ? "FX3 OVERFLOW: ADC samples dropped before USB" : "investigate");
+	    snprintf(fx3_note,sizeof(fx3_note),"+%" PRIu32,d_pib);
+	  }
+	  sdr->last_pib_errors = pib;
+	  sdr->last_stream_faults = faults;
+	  sdr->last_boot_count = boot;
+	  sdr->fx3_stats_init = true;
+	}
+      }
       if(log_rate){
 	if(sdr->clock_step_logging)
 	  // Enhanced: every minute if clock-rate-log, else >=1% error / return to nominal.
 	  // With the minute's USB transfer counts, so a shortfall can be matched to its cause.
 	  fprintf(stderr,"RX888 measured sample rate: %'.1lf Hz vs nominal %'lf Hz (%+.2f ppm); "
-		  "USB xfers ok +%lu failed +%lu short +%lu (zero-filled %'llu samples)\n",
+		  "USB xfers ok +%lu failed +%lu short +%lu (zero-filled %'llu samples); FX3 PIB errors %s\n",
 		  rate,frontend->samprate,1e6*error,
 		  sdr->success_count - sdr->last_success_count,
 		  sdr->failure_count - sdr->last_failure_count,
 		  sdr->short_count - sdr->last_short_count,
-		  (unsigned long long)(sdr->zero_filled - sdr->last_zero_filled));
+		  (unsigned long long)(sdr->zero_filled - sdr->last_zero_filled),
+		  fx3_note);
 	else
 	  // Stock behaviour: only on >=1% error or return to nominal.
 	  fprintf(stderr,"RX888 measured sample rate error: %'.1lf Hz vs nominal %'lf Hz\n",
@@ -1249,6 +1282,15 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
       sdr->fw_minor = info[2];
       fprintf(stderr,"RX888 hardware 0x%02x, firmware %u.%u\n", info[0], info[1], info[2]);
     }
+    // Does the firmware count FX3 overflows for us?  The FX3 drops ADC samples
+    // without a USB error when its four 16 KB buffers fill (a PIB error); only GETSTATS reports it.
+    uint32_t pib,faults,boot;
+    uint16_t arg;
+    sdr->fx3_stats = (rx888_getstats(sdr,&pib,&arg,&faults,&boot) == 0);
+    if(sdr->fx3_stats)
+      fprintf(stderr,"RX888 firmware answers GETSTATS: FX3 overflow (PIB error) counts logged each minute\n");
+    else
+      fprintf(stderr,"RX888 firmware does not answer GETSTATS: FX3 overflows cannot be counted\n");
   }
   {
     // All this just to get sdr->pktsize?
@@ -2076,4 +2118,25 @@ static double rx888_set_tuner_ref(struct sdrstate *sdr, double const reference, 
     return 0;
   }
   return fout;
+}
+
+// GETSTATS (0xB3), W1EUJ/ringof firmware 2.3+. Payload (api.md), little-endian: [0..3] DMA buffers
+// (not monotonic), [4] GPIF state, [5..8] PIB error count, [9..10] last PIB arg, [11..14] I2C failures,
+// [15..18] streaming faults, [19] Si5351 status, [20..23] boot count. Counters reset at STARTFX3.
+// Our own control transfer with a timeout: control_recv() waits forever, and this runs in the AGC thread.
+// Firmware without GETSTATS (SDDC 2.2) stalls the request; that returns an error, not a hang.
+static uint32_t le32(unsigned char const *p){
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count){
+  unsigned char buf[30];
+  int const ret = libusb_control_transfer(sdr->dev_handle,LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE | LIBUSB_ENDPOINT_IN,
+					  GETSTATS,0,0,buf,sizeof(buf),500);
+  if(ret < 24)
+    return -1;
+  *pib_errors = le32(&buf[5]);
+  *pib_arg = (uint16_t)(buf[9] | buf[10] << 8);
+  *stream_faults = le32(&buf[15]);
+  *boot_count = le32(&buf[20]);
+  return 0;
 }
