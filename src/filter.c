@@ -715,6 +715,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   assert(master->bins > 0);
   // DC and positive frequencies up to nyquist frequency are same for all types
   assert(slave->out_type == SPECTRUM || malloc_usable_size(slave->fdomain) >= slave->bins * sizeof(*slave->fdomain));
+  slave->blocks_skipped = 0;
   int in;
   if(master->nd < 2){
     // If master was written by this same thread, don't wait; just grab the latest
@@ -751,6 +752,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
       // Too far behind, just reset and continue with what's there
       // I suppose I could look for the oldest available block
       slave->block_drops += blocks_behind; // there's a minor race here that might undercount the dropped blocks, but no big deal
+      slave->blocks_skipped = blocks_behind; // no output for these; the caller must advance its timestamps by them
       slave->next_jobnum = curjob;
     } else if(blocks_behind >= (int)master->nd){
       // the fft writer has lapped the ring buffer. Return a block of zeros and count a drop
