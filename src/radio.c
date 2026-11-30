@@ -952,7 +952,10 @@ static void *demod_thread(void *p){
     {
       // Tie the RTP timestamps to radiod uptime
       // ie, reference RTP timestamp 0 to the first radiod block
-      uint32_t const first_block = chan->filter.out.next_jobnum - 1; // radiod starts with jobnum 0
+      // Use the front end's job count: chan->filter.out doesn't exist yet here (the demod creates it,
+      // and delete_filter_output() zeroes it when a demod exits), so its next_jobnum was always 0 and
+      // every channel started at the same RTP timestamp regardless of radiod uptime
+      uint32_t const first_block = chan->frontend->in.next_jobnum - 1; // radiod starts with jobnum 0
       chan->output.rtp.timestamp = (uint32_t)lrint(first_block * Blocktime * chan->output.samprate);
       if(Verbose > 0)
 	fprintf(stderr,"%s starting at FFT jobum %u, preset RTP TS to %u\n",chan->name,first_block,chan->output.rtp.timestamp);
