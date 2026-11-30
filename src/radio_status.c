@@ -220,7 +220,10 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	if(chan->demod_type == SPECT_DEMOD || chan->demod_type == SPECT2_DEMOD)
 	  break; // Output samprate is automatically calculated, if used at all
 	int const new_sample_rate = round_samprate(decode_int(cp,optlen)); // Force to multiple of block rate
-	if(new_sample_rate == 0)
+	// Also refuse rates above the front end's own sample rate, which can't carry any more signal.
+	// The filter sizes grow with the rate, and set_filter() puts an M-float Kaiser window on the
+	// demod thread's stack: 2 GHz (M ~ 10 million) ran far off the stack and crashed radiod
+	if(new_sample_rate <= 0 || new_sample_rate > chan->frontend->samprate)
 	  break; // invalid
 	if(Verbose)
 	  fprintf(stderr,"%s change samprate %'u -> %'u\n",chan->name,chan->output.samprate,new_sample_rate);
