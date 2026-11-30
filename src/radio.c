@@ -1308,6 +1308,8 @@ int downconvert(chan_t * const chan){
     execute_filter_output(&chan->filter.out,shift); // block until new data frame
     // Blocks dropped because we fell far behind never get here; count them to keep the oscillator phase below
     int const skipped = (int)(chan->filter.out.next_jobnum - jobnum) - 1;
+    if(chan->demod_type != SPECT_DEMOD && chan->demod_type != SPECT2_DEMOD)
+      skip_output(chan,chan->filter.out.blocks_skipped); // keep RTP time over blocks the filter jumped
     float complex * const restrict output = chan->filter.out.output.c;
     if(output == NULL){
       chan->filter.bin_shift = shift; // Needed by spectrum.c in wideband mode
