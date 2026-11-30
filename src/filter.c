@@ -444,7 +444,7 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
 
     for(int nn = slave->points + step; nn < master->ilen + master->impulse_length - 1; nn += step){
       if(goodchoice(nn)){
-	int nell = nn * ell / slave->points;
+	int nell = (int)((int64_t)nn * ell / slave->points); // nn * ell exceeds INT_MAX for outputs above ~2.3 MHz at 20 ms blocks
 	int nm = nn - nell + 1;
 	fprintf(stderr,"create_filter_output: N=%d is not an efficient blocksize for FFTW3.",slave->points);
 	fprintf(stderr," Next good choice is N = %d (L=%d, M=%d); set samprate = %d * blockrate\n",nn,nell,nm,nell);
