@@ -109,6 +109,11 @@ int demod_spectrum(void *arg){
     // r == 0 is normal return
     // Process receiver data only in narrowband mode
     if(chan->spectrum.rbw <= chan->spectrum.crossover && chan->baseband != NULL){
+      // SPECTRUM_AVG from the network is only limited in wideband mode. Keep fft_avg * fft_n * sizeof(float complex)
+      // within an int here, or ring_size and newsize below wrap; e.g., fft_n = 1040, fft_avg = 516223 gave an
+      // 8,064-byte ring that the memset and the copy loop below then wrote gigabytes into
+      if(chan->spectrum.fft_n > 0 && chan->spectrum.fft_avg > INT_MAX / (int)sizeof *chan->spectrum.ring / chan->spectrum.fft_n)
+	chan->spectrum.fft_avg = INT_MAX / (int)sizeof *chan->spectrum.ring / chan->spectrum.fft_n;
       if(chan->spectrum.ring == NULL || chan->spectrum.ring_size < chan->spectrum.fft_avg * chan->spectrum.fft_n){
 
 	// Need a new or bigger baseband ring buffer
