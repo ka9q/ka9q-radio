@@ -57,6 +57,12 @@ static void test_far_behind(void){
   assert(out.blocks_skipped == 2*ND);
   assert(out.block_drops == 2*ND);
   assert(out.sample_index == (uint64_t)(1 + 2*ND) * L); // the skip covers the hole in input time exactly
+  // A call that returns early must not leave the last skip for downconvert() to apply again
+  struct filter_in * const saved = out.master;
+  out.master = NULL; // transient in radiod
+  assert(execute_filter_output(&out,0) == -1);
+  assert(out.blocks_skipped == 0 && out.block_drops == 2*ND);
+  out.master = saved;
   execute_filter_output(&out,0); // job 10, in step again
   assert(out.blocks_skipped == 0 && out.block_drops == 2*ND);
   assert(out.sample_index == (uint64_t)(2 + 2*ND) * L);

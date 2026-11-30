@@ -703,6 +703,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   assert(slave != NULL);
   if(slave == NULL)
     return -1;
+  slave->blocks_skipped = 0; // ahead of every return, so a stale skip is never applied twice
   // We do have to modify the master's data structure, notably mutex locks
   // So the dereferenced pointer can't be const
   struct filter_in * restrict const master = slave->master;
@@ -715,7 +716,6 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   assert(master->bins > 0);
   // DC and positive frequencies up to nyquist frequency are same for all types
   assert(slave->out_type == SPECTRUM || malloc_usable_size(slave->fdomain) >= slave->bins * sizeof(*slave->fdomain));
-  slave->blocks_skipped = 0;
   int in;
   if(master->nd < 2){
     // If master was written by this same thread, don't wait; just grab the latest
