@@ -67,7 +67,15 @@ int demod_spectrum(void *arg){
     // Must handle possible parameter changes from decode_radio_commands() BEFORE executing the downconverter,
     // which will act immediately on those changes. Otherwise segfaults occur when crossing between wideband and narrowband
     // modes because things are not properly set up for the poll when it comes
-    if(chan->spectrum.bin_count < 1 || chan->spectrum.rbw == 0){
+    // Also wait if BIN_COUNT, RESOLUTION_BW and CROSSOVER (all from the network) need more than the front end
+    // can supply. Wideband reads fft_n = samprate/rbw samples from the A/D input ring; a tiny rbw overflowed
+    // fft_n and crashed in wideband_poll(). Narrowband runs a channel at about bin_count * rbw Hz; a huge
+    // product overflowed the demod thread's stack in set_filter()
+    bool const wideband = chan->spectrum.rbw > chan->spectrum.crossover;
+    if(chan->spectrum.bin_count < 1 || chan->spectrum.rbw == 0
+       || (wideband && chan->frontend->samprate / chan->spectrum.rbw
+	   > chan->frontend->in.input_buffer_size / (chan->frontend->isreal ? sizeof (float) : sizeof (float complex)))
+       || (!wideband && chan->spectrum.bin_count * chan->spectrum.rbw > chan->frontend->samprate)){
       // can't do anything yet; wait for another command
       useconds_t s = 1e6 * Blocktime;
       usleep(s);
