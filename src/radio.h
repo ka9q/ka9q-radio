@@ -384,6 +384,7 @@ int demod_spectrum(void *);
 
 // Control and status
 int send_output(chan_t * restrict ,const float * ,int,bool);
+void skip_output(chan_t * restrict,unsigned);
 int send_radio_status(struct sockaddr const *,struct frontend const *, chan_t *);
 int reset_radio_status(chan_t *chan);
 bool decode_radio_commands(chan_t *chan,uint8_t const *buffer,int length);
