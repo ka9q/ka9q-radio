@@ -877,8 +877,8 @@ static unsigned long encode_radio_status(struct frontend const * const frontend,
 	encode_float(&bp,SPECTRUM_STEP, chan->spectrum.step);
 	encode_byte_data(chan,bins);
 	encode_string(&bp,BIN_BYTE_DATA,bins,chan->spectrum.bin_count);
-	free(bins);
       }
+      free(bins); // here, not just above, or it leaked whenever base or step wasn't finite
     }
     break;
   default:
