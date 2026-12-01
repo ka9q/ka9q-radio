@@ -202,7 +202,7 @@ struct p25_trunk_call {
   uint16_t members[P25_TRUNK_MAX_MEMBERS + 1];
   int nmembers;
   int64_t started;
-  int64_t last_activity;     // last voice, or start
+  int64_t last_activity;     // last voice or header, or start
   int64_t last_grant;        // INT64_MIN if never granted
 };
 

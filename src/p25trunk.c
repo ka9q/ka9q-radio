@@ -37,9 +37,13 @@
 // channel first (P25_TRUNK_END_NEW_CALL): the system has given the channel away. After a call the
 // caller received ends, the quiet time may keep an update from starting one (see begin_call()).
 //
-// Refreshes. A grant or grant update naming the call (last_grant); each voice unit
-// (last_activity); packet data, for a data call. A header, a terminator or a link control alone
-// is not activity: only the voice behind it is.
+// Refreshes. A grant or grant update naming the call (last_grant); each voice unit, and a header
+// taken for the call (last_activity); packet data, for a data call. The header counts because it
+// opens a transmission whose first voice unit is 180 ms behind it: taken for a call about to time
+// out (a terminator missed, the next key-up nearly 3 s later, no grant heard), it would otherwise
+// see that call end before its voice came, and the voice would have no call or start another
+// without the header's encryption. A header with no voice behind it keeps the call 3 s longer
+// at most. A terminator or a link control alone is not activity.
 //
 // END. A terminator (TDU, TDULC; a Phase 2 END PTT) once the call has had voice: one before any
 // voice belongs to the transmission before, which the system may still be ending on the channel
@@ -920,6 +924,11 @@ static struct call *begin_call(struct p25_trunk *t, struct key const *k, enum p2
       c->last_grant = t->now;
       c->refreshed = true;
     }
+    // A grant naming another unit is a new talker. Its encryption bit must be weighed for that
+    // talker, so the one before having said 0x80 is forgotten first (see "Encryption")
+    bool const talker = src != 0 && c->src != 0 && c->src != src && origin == ORIGIN_GRANT;
+    if(talker)
+      c->clear_said = false;
     if(carries_svc(origin, kind)){
       if(!c->svc_known)
         note_svc(c, svc);
@@ -931,7 +940,7 @@ static struct call *begin_call(struct p25_trunk *t, struct key const *k, enum p2
     if(src != 0){
       if(c->src == 0)
         set_source(t, c, src, false);
-      else if(c->src != src && origin == ORIGIN_GRANT)
+      else if(talker)
         new_talker(t, c, src);
     }
     mark_harris(t, c);
@@ -1077,7 +1086,7 @@ static void data_grant(struct p25_trunk *t, struct p25_msg const *m){
   begin_call(t, &k, P25_TRUNK_DATA, m->group, m->src, m->tgt, m->svc, ALG_CLEAR, ORIGIN_GRANT, KIND_DATA);
 }
 
-// FADE and END by time: activity is the last voice, the start, or the last grant
+// FADE and END by time: activity is the last voice or header, the start, or the last grant
 static void expire(struct p25_trunk *t){
   for(int i = 0; i < P25_TRUNK_MAX_CALLS; i++){
     struct call *c = &t->calls[i];
@@ -1704,6 +1713,7 @@ static void voice_hdu(struct p25_trunk *t, struct key const *k, struct p25_msg c
   if(c == NULL)
     return;
   set_alg(c, m->algid, m->kid);
+  c->last_activity = t->now; // so the voice behind it finds the call it opened (see "Refreshes")
   t->label.call_id = c->id;
 }
 
