@@ -262,8 +262,9 @@ void p25_trunk_lcch(struct p25_trunk *t,struct p25_msg const *msg,uint16_t nac,i
 // its source address in src) ...
 void p25_trunk_voice_msg(struct p25_trunk *t,uint64_t freq_hz,int slot,struct p25_msg const *msg,int64_t now);
 // ... or the same with the Reed-Solomon erasure count of its decode (inner codewords that could
-// not be corrected; p25_trunk_voice_msg means 0). A link control with erasures may not end a call
-// or change its talker.
+// not be corrected; for an LDU1, those left after its soft stage: see p25p1unit.c;
+// p25_trunk_voice_msg means 0). A link control with erasures may not end a call or change its
+// talker.
 void p25_trunk_voice_word(struct p25_trunk *t,uint64_t freq_hz,int slot,struct p25_msg const *msg,int erasures,
                           int64_t now);
 // ... then the data unit itself (P25_DUID_LDU1, _LDU2, _TDU, _TDULC, _HDU; _PDU for a data call),

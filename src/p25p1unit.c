@@ -52,6 +52,19 @@
 // is right the hard one agrees (all but 1 of 623,000 words), and when it is wrong the hard one
 // refuses about half of them. Taking the soft result as the word instead fails 4% fewer
 // encryption sync words at 6 dB Es/N0 but accepts 56% more wrong ones.
+// The word's erasure count is that second decode's: the Hamming words still two bits or more
+// from their parity after the soft stage. A word the soft stage erased and Reed-Solomon then
+// repaired is not counted. Call tracking takes a link control with a count of 0 as decoded
+// without erasures (p25trunk.c, "Who the call is"), so that is what the phrase means for an
+// LDU1. Counting the words with no correction as received instead was measured and not taken.
+// On noisy copies of the Phase 1 voice recording (-2 to 12 dB, 15 seeds), of 6126 link
+// controls decoded right and 1 wrong, 3560 had a count of 0, none of them wrong; counted as
+// received, 2611. On the air (40 minutes of a VHF system, a strong signal) 3736 of 3896 had a
+// count of 0, 107 of them not so as received; the 52 of those that named a talkgroup and a
+// talker all named the right ones. So the count as received would hold back about a quarter
+// of the good link controls at a weak signal and catch no wrong one. (Fed a million LDU1s of
+// random bits, the decode passed 16 with a count of 0, and none counted as received, but an
+// LDU reaches it only behind a frame sync and a network identifier that decoded.)
 //
 // IMBE frames (TIA-102.BABA). 144 bits: c0-c3 Golay(23,12), c4-c6 Hamming(15,11), c7 seven bits
 // unprotected, 88 information bits u0-u7 in all. They are interleaved over the frame, and c1-c6

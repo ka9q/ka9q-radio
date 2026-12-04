@@ -91,7 +91,8 @@
 // Who the call is (voice_ldu1()). A link control that needed erasures to decode may name a wrong
 // talkgroup or unit and still pass its Reed-Solomon code, so only one decoded without erasures
 // may end the call, name a new talker or change the talker at all: one with erasures leaves the
-// call's talker as it is, and gives one only to a call that has none. Even then a link control
+// call's talker as it is, and gives one only to a call that has none. (An LDU1's count is taken
+// after its soft stage has repaired what it can; p25p1unit.c says why.) Even then a link control
 // does not replace the grant's talkgroup in a call it names (through a patch, say): the grant
 // came through a CRC. A group link control naming talkgroup 0 or 0xff00 and up (taken here as no
 // one and as supergroups) never ends a call.

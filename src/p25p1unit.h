@@ -69,7 +69,8 @@ struct p25_ldu {
   int soft_erasures;   // Hamming words not corrected
   int soft_rs;         // 0 not needed (no erasures), 1 hexbits rewritten, -1 Reed-Solomon failed
   int soft_rs_fixed;   // hexbits it changed
-  // Then a hard Hamming + Reed-Solomon decode of the (pre-corrected) payload
+  // Then a hard Hamming + Reed-Solomon decode of the (pre-corrected) payload. Its erasures are
+  // those left after the soft stage: a word that stage erased and repaired is not counted
   struct p25_word word; // LDU1 link control (72 bits) or LDU2 encryption sync (96)
   struct p25_imbe voice[P25_IMBE_FRAMES];
   uint8_t lsd[32];     // the two low speed data octets with their check octets, not corrected
