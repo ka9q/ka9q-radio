@@ -463,13 +463,18 @@ static int const Ctl_ttl = 1;         // Commands to radiod, as tune and control
 static double const Update_quiet = 3;
 // A Phase 2 (TDMA) voice channel is asked for at 24 kHz (four samples per 6000 baud symbol; the
 // Phase 2 receiver needs at least that, and the control channel's 19.2 kHz is too little), with
-// the filter at +/-5 kHz: H-DQPSK with its root raised cosine (rolloff 0.2) occupies +/-3.6 kHz,
-// so this leaves 1.4 kHz for the carrier's offset, keeps the neighbouring 12.5 kHz channel
-// (whose signal begins 8.9 kHz away) out, and stays well inside the 12 kHz Nyquist limit so
-// radiod's filter keeps its transition band. The receiver's own matched filter does the rest.
+// the filter at +/-6.25 kHz, the whole 12.5 kHz channel: H-DQPSK with its root raised cosine
+// (rolloff 1, see p25p2.c) reaches +/-6 kHz. The outer part is weak (12 dB down at 5 kHz), so
+// the filter need not be wider for a carrier that is off frequency: one 1.4 kHz off decodes as
+// well as one that is not. A +/-5 kHz filter cuts into such a carrier, and at a low signal to
+// noise ratio cost it 7 to 11% of its MAC PDUs. The edge of the next channel's signal that
+// comes through when the tuning is off toward it is taken out by the receiver's own matched
+// filter, which follows the carrier: with the carrier 1.4 kHz off toward a neighbour 40 dB
+// stronger, nothing was lost. 6.25 kHz is well inside the 12 kHz Nyquist limit, so radiod's
+// filter keeps its transition band.
 // Everything else (encoding, gain, AGC, data group) is the control channel's
 static int const P2_samprate = 4 * P25P2_SYMRATE;
-static float const P2_edge = 5000;
+static float const P2_edge = 6250;
 // A Phase 1 voice channel granted on a TDMA control channel (which runs at 24 kHz) is asked for
 // in the form docs/p25d.md gives a Phase 1 channel: 19.2 kHz, four samples per 4800 baud symbol,
 // filter +/-5 kHz. Granted on a Phase 1 control channel it gets that channel's form, as configured

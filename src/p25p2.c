@@ -19,8 +19,11 @@
 // (TSB-102.BBAA 6). H-DQPSK puts the information in the phase change from one symbol to the next,
 // +-45 or +-135 degrees, as Phase 1's linear simulcast modulation does, so the same one-symbol
 // differential detector and the same soft dibit (dsync.c) serve both. The receive filter is a
-// root raised cosine of rolloff 0.2 (Rrc_alpha), taken to be the transmitter's shaping, for which
-// the signal occupies +-3600 Hz.
+// root raised cosine of rolloff 1 (Rrc_alpha), the transmitter's shaping as measured: the
+// spectrum of a site's carrier recorded off the air falls as a raised cosine of rolloff 1 does
+// (about 2 dB down at 3 kHz from the carrier, 11 dB at 4.8 kHz, 16 dB at 5.4 kHz) and ends at
+// +-6000 Hz. It is not Phase 1's rolloff of 0.2, which would end at +-3600 Hz: a receive filter
+// of that shape left half again as many bit errors in the same recording's voice frames.
 //
 // The chain. p25p2_samples() takes each block (split at Max_block_time) through, in order: level
 // control to unity RMS; the frequency estimate and the correction of this same block by it
@@ -34,7 +37,7 @@
 // 24 kHz: create_p25p2() refuses less. The matched filter runs on its own, ahead of the timing
 // loop's interpolator, not as its prototype (dsync.c says why). Of the receivers here this one
 // would be the easiest to fold in, since nothing in it computes a past output again at another
-// timing, but it would save only about 1.5 million multiply-adds a second per carrier.
+// timing, but it would save only about 0.8 million multiply-adds a second per carrier.
 //
 // Frequency. Each block is corrected by an estimate that already includes that block's own
 // measurement (feed-forward, shift_freqtrack()), so a carrier's first timeslot, decoded before
@@ -171,14 +174,20 @@ static float const Dd_gain = 0.15f;
 // After frame sync is lost the frequency is held this long before the block estimate takes
 // over again: a carrier does not move between transmissions
 static float const Afc_hold_time = 30.0f; // seconds
-// The block estimate's residual is measured after this lowpass, flat over the signal (+-3600 Hz)
-// so it adds no data dependent bias, and narrow enough that noise across a wider stream does
-// not pull the estimate toward the stream's centre
+// The block estimate's residual is measured after this lowpass. It takes the middle of the signal
+// (which is 6 dB down at 4 kHz) and keeps the rest of the stream out: noise across a wider
+// stream would pull the estimate toward the stream's centre, and so would the edge of a strong
+// signal on the next channel when the tuning is off toward it. (Tried at 5 kHz, the receiver
+// never found a carrier 2 kHz off beside a neighbour 30 dB stronger.) Cutting into the signal
+// costs nothing: while the estimate is off, the cut is lopsided and the residual reads low, but
+// with the right sign, and it is measured again on every block
 static double const Measure_cutoff = 4000.0; // Hz
 static double const Measure_span = 95.0 / 24000.0; // seconds
-// Receive matched filter: the transmitter's root raised cosine, rolloff 0.2, +-8 symbols
-static double const Rrc_alpha = 0.2;
-static int const Rrc_span = 8; // symbols each side
+// Receive matched filter: the transmitter's root raised cosine, rolloff 1, +-4 symbols (33 taps
+// at 24 kHz). At rolloff 1 the response dies away quickly: cut off there, the two filters
+// together leave intersymbol interference about 60 dB down, and +-8 symbols decoded no better
+static double const Rrc_alpha = 1.0;
+static int const Rrc_span = 4; // symbols each side
 // Level: per-sample power smoothing, 1/2000 at 24 kHz
 static double const Level_time = 1.0 / 12.0; // seconds
 // A sync found only turned by +-90 or 180 degrees means a frequency error of +-1500 or 3000 Hz
