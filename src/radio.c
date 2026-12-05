@@ -1300,6 +1300,8 @@ int downconvert(chan_t * const chan){
            by d bins changes the filter's linear phase by pi*d/Overlap. It is exact because set_filter() centers
            the impulse response at (M-1)/2; if that centering or the overlap changes, this term must change too.
            (a) needs no extra term for a shift change.
+           This holds when the channel is retuned and the input stays put. When the front end is retuned the
+           input itself moves, and nothing here keeps the phase continuous across that.
        Be sure to Initialize chan->filter.bin_shift at startup to something bizarre to force this inequality on first call
        See "Analysis and Design of Efficient and Flexible Fast-Convolution Based Multirate Filter Banks" by Renfors, Yli-Kaakinen and harris,
        equation (12).
