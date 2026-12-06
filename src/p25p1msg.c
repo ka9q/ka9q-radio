@@ -1009,9 +1009,12 @@ static void mbt(struct p25_msg *msg, uint8_t const *h){
     msg->tgt = field(b0, 56, 24);
     break;
   case 0x11:
+    // Not the group voice grant's layout (opcode 0x00 above: reserved, Channel (T), Channel (R),
+    // group). Here Channel (T) is octets 0-1, Channel (R) 2-3, the group 4-5 and the reserved
+    // octets come last, 6-7 (TIA-102.AABC-D 5.2.2.2, p.69)
     msg->kind = P25_GRP_DATA_CH_GRANT;
-    msg->ch = chan(b0, 16);
-    msg->group = field(b0, 48, 16);
+    msg->ch = chan(b0, 0);
+    msg->group = field(b0, 32, 16);
     break;
   case 0x3a:
     msg->kind = P25_RFSS_STS_BCST;
