@@ -142,9 +142,11 @@ static void ack(struct p25_msg *msg, uint8_t const *p){
 }
 
 // Telephone digits, 4 bits each (TIA-102.AABC-D 2.3.13, Table 2.3.13-1, p.13): DTMF 0-9, '*'
-// (10) and '#' (11); an escape (15) makes the next digit DTMF A-D (0-3) or DTMF null (4, nothing
-// written). Hookflash (13) and pause (14), which have no DTMF character, are written '!' and ','
-// as modem dial strings write them; a reserved value is '?'
+// (10) and '#' (11); an escape (15) makes the next digit DTMF A-D (0-3) or, when it is another
+// 15, DTMF null (nothing written); 4-14 after an escape are reserved. The dialing request fills
+// its unused digits with 15 (4.1.4, p.36), so a number padded that way reads as the number alone.
+// Hookflash (13) and pause (14), which have no DTMF character, are written '!' and ',' as modem
+// dial strings write them; a reserved value is '?'
 static void digits(char *out, uint8_t const *p, int off, int n){
   int k = 0;
   for(int i = 0; i < n; i++){
@@ -155,7 +157,7 @@ static void digits(char *out, uint8_t const *p, int off, int n){
       d = field(p, off + 4 * i, 4);
       if(d <= 3)
         out[k++] = 'A' + d;
-      else if(d != 4)
+      else if(d != 15)
         out[k++] = '?';
       continue;
     }
