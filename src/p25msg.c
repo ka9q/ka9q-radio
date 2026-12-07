@@ -279,6 +279,32 @@ char const *p25_sap_name(uint8_t sap){
   }
 }
 
+// Telephone digits as text, for both phases: the TSBK and the MAC form of a message carry the
+// same 4-bit Digit fields. TIA-102.AABC-D 2.3.13, Table 2.3.13-1, p.13: DTMF 0-9, '*' (10) and
+// '#' (11); an escape (15) makes the next digit DTMF A-D (0-3) or, when it is another 15, DTMF
+// null (nothing written); 4-14 after an escape are reserved. The dialing request fills its
+// unused digits with 15 (4.1.4, p.36), so a number padded that way reads as the number alone.
+// Hookflash (13) and pause (14), which have no DTMF character, are written '!' and ',' as modem
+// dial strings write them; a reserved value is '?'
+void p25_digits(char *out, uint8_t const *digit, int n){
+  int k = 0;
+  for(int i = 0; i < n; i++){
+    int d = digit[i] & 15;
+    if(d == 15){
+      if(++i == n)
+        break;
+      d = digit[i] & 15;
+      if(d <= 3)
+        out[k++] = 'A' + d;
+      else if(d != 15)
+        out[k++] = '?';
+      continue;
+    }
+    out[k++] = d <= 9 ? '0' + d : d == 10 ? '*' : d == 11 ? '#' : d == 13 ? '!' : d == 14 ? ',' : '?';
+  }
+  out[k] = '\0';
+}
+
 // Formatting
 
 struct out {

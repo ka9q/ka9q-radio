@@ -309,6 +309,9 @@ char const *p25_family_name(enum p25_family family);
 char const *p25_deny_reason_name(uint8_t reason);       // "" when not defined
 char const *p25_ext_function_name(uint16_t function);   // "" when not defined
 char const *p25_sap_name(uint8_t sap);
+// Telephone digits as text: n Digit values (4 bits, one per element) to at most n characters
+// and a NUL in out. An unused (DTMF null) digit writes nothing
+void p25_digits(char *out, uint8_t const *digit, int n);
 
 // Band plan
 void p25_bandplan_init(struct p25_bandplan *plan);

@@ -446,10 +446,15 @@ static void decode_standard(struct ctx const *c){
     m->timer = F(c, 40, 16);
     m->tgt = F(c, 56, 24);
     break;
-  case 0x4a: // ten 4-bit digits, then the target
+  case 0x4a: // ten 4-bit digits, then the target (TIA-102.BBAD-A 3.12, p.34-35, which gives the
+    // digits no coding of its own: they are the TSBK's, read by p25_digits())
     m->kind = P25_TELE_INT_ANS_REQ;
-    for(int i = 0; i < 10; i++)
-      s->digits[i] = "0123456789abcdef"[F(c, 8 + 4 * i, 4)];
+    {
+      uint8_t d[10];
+      for(int i = 0; i < 10; i++)
+        d[i] = F(c, 8 + 4 * i, 4);
+      p25_digits(s->digits, d, 10);
+    }
     m->tgt = F(c, 48, 24);
     break;
   case 0x4c: // radio unit monitor command (BBAD-A 3.43, Figure 99): length, TX time 16, SM 24,

@@ -141,31 +141,6 @@ static void ack(struct p25_msg *msg, uint8_t const *p){
   msg->tgt = field(p, 56, 24);
 }
 
-// Telephone digits, 4 bits each (TIA-102.AABC-D 2.3.13, Table 2.3.13-1, p.13): DTMF 0-9, '*'
-// (10) and '#' (11); an escape (15) makes the next digit DTMF A-D (0-3) or, when it is another
-// 15, DTMF null (nothing written); 4-14 after an escape are reserved. The dialing request fills
-// its unused digits with 15 (4.1.4, p.36), so a number padded that way reads as the number alone.
-// Hookflash (13) and pause (14), which have no DTMF character, are written '!' and ',' as modem
-// dial strings write them; a reserved value is '?'
-static void digits(char *out, uint8_t const *p, int off, int n){
-  int k = 0;
-  for(int i = 0; i < n; i++){
-    int d = field(p, off + 4 * i, 4);
-    if(d == 15){
-      if(++i == n)
-        break;
-      d = field(p, off + 4 * i, 4);
-      if(d <= 3)
-        out[k++] = 'A' + d;
-      else if(d != 15)
-        out[k++] = '?';
-      continue;
-    }
-    out[k++] = d <= 9 ? '0' + d : d == 10 ? '*' : d == 11 ? '#' : d == 13 ? '!' : d == 14 ? ',' : '?';
-  }
-  out[k] = '\0';
-}
-
 // The standard opcodes (both standard MFIDs). Bit positions are the TSBK's, opcode at 2 and
 // arguments from 16. Opcodes that are only named (data announcements, the data paging request,
 // authentication, roaming address update, the uncoordinated adjacent status) are logged raw
@@ -213,7 +188,12 @@ static void tsbk_standard(struct p25_msg *msg, uint8_t const *p){
     break;
   case 0x0a: // the calling number, ten digits at 16-55, then the target (TIA-102.AABC-D 4.2.7, p.51)
     msg->kind = P25_TELE_INT_ANS_REQ;
-    digits(msg->digits, p, 16, 10);
+    {
+      uint8_t d[10];
+      for(int i = 0; i < 10; i++)
+        d[i] = field(p, 16 + 4 * i, 4);
+      p25_digits(msg->digits, d, 10);
+    }
     msg->tgt = field(p, 56, 24);
     break;
   case 0x10:
