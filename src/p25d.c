@@ -122,8 +122,14 @@
 // streams (speech and frames share each stream's SSRC): a trunked group call's have the
 // talkgroup as their SSRC, whichever channel carries it, so a listener sees one stream per
 // talkgroup; any other call's, and a conventional channel's, have the channel's SSRC, except on
-// timeslot 1 of a Phase 2 carrier, where they have the channel's plus one (link_voice(),
-// choose()), so the two timeslots' calls never share a stream.
+// timeslot 1 of a Phase 2 carrier, where they have the channel's plus one (set_audio()), so the
+// two timeslots' calls never share a stream. That is the usual case: radiod's numbers 6 or more
+// apart. The voice output gives each of these streams a number no other has (p25audio.c,
+// "SSRCs"), so where the number wanted is taken (a second channel on the same frequency, which
+// radiod numbers one up; channels numbered by hand; the same number from two radiods) the
+// stream has the next free one above, and an event line says which. A talkgroup whose number is
+// one of those is sent as its channel's own stream. RTP sequence numbers are counted per output
+// SSRC, not per channel.
 //
 // The control carrier's other timeslot. On a TDMA control channel whose LCCH is on one timeslot,
 // the other may carry calls. Its samples are already here, so a grant of it asks radiod for
@@ -526,6 +532,7 @@ static int calculate_deadline(struct timespec *deadline,int64_t timeout);
 static void log_event(uint32_t ssrc,double frequency,int64_t when,char const *fmt,va_list ap);
 static void session_event(struct session const *sp,int64_t when,char const *fmt,...) __attribute__((format(printf,3,4)));
 static void decoder_event(struct decoder const *dp,uint64_t sample,char const *fmt,...) __attribute__((format(printf,3,4)));
+static void set_audio(struct decoder *dp,bool tdma);
 static void decoder_dump(struct decoder const *dp,uint64_t sample,char const *label,uint8_t const *data,size_t len) __attribute__((unused));
 static void status_line(struct decoder const *dp);
 static void decoder_frame(void *arg,struct p25_frame const *frame);
@@ -1240,7 +1247,7 @@ static void *decode_task(void *arg){
     fprintf(stderr,"ssrc %u: out of memory\n",sp->ssrc);
     return NULL;
   }
-  dec.audio = p25_audio_create(Audio_group,Frames_group,sp->ssrc); // NULL without --pcm-out or --frames-out
+  bool streams = false;
   p25_alias_init(&dec.alias);
   while(true){
     pthread_mutex_lock(&sp->qmutex);
@@ -1261,6 +1268,11 @@ static void *decode_task(void *arg){
       break; // Told to terminate, and nothing left
 
     dec.frequency = bp->frequency;
+    if(!streams){
+      // Here, not before the first block, so that an event line it writes has the frequency
+      set_audio(&dec,false);
+      streams = true;
+    }
     bool const moved = dec.voice && voice_moved(&dec);
     struct site * const was = dec.site;
     if(moved)
@@ -2645,6 +2657,42 @@ static bool same_radio(struct site const *site,struct session const *sp){
   return same;
 }
 
+// One p25_audio (NULL without --pcm-out or --frames-out), and an event line if its streams did
+// not get the SSRC wanted
+static struct p25_audio *new_audio(struct decoder const *dp,uint32_t ssrc,int slot){
+  struct p25_audio * const a = p25_audio_create(Audio_group,Frames_group,ssrc);
+  if(a != NULL && p25_audio_ssrc(a) != ssrc){
+    char where[16] = "";
+    if(slot >= 0)
+      snprintf(where,sizeof where,"slot %d ",slot);
+    decoder_event(dp,dp->samples,"%soutput streams other than a trunked talkgroup's have SSRC %u: %u is in use",
+		  where,p25_audio_ssrc(a),ssrc);
+  }
+  return a;
+}
+
+// The channel's output streams, for the receiver in use: one p25_audio for Phase 1, wanting the
+// channel's SSRC; for Phase 2 one per timeslot, wanting the channel's SSRC and that plus one.
+// Those of the other form are deleted first: timeslot 0's number is the Phase 1 streams', and a
+// number is given to one p25_audio at a time (see "SSRCs" at the top)
+static void set_audio(struct decoder *dp,bool tdma){
+  if(tdma){
+    p25_audio_destroy(dp->audio);
+    dp->audio = NULL;
+    for(int t=0; t < 2; t++){
+      if(dp->slot[t].audio == NULL)
+	dp->slot[t].audio = new_audio(dp,dp->sp->ssrc + (uint32_t)t,t);
+    }
+  } else {
+    for(int t=0; t < 2; t++){
+      p25_audio_destroy(dp->slot[t].audio);
+      dp->slot[t].audio = NULL;
+    }
+    if(dp->audio == NULL)
+      dp->audio = new_audio(dp,dp->sp->ssrc,-1);
+  }
+}
+
 // A voice channel p25d asked for? If some site on its radiod has an entry for this SSRC, it is
 // that site's. True when this call found it
 static bool link_voice(struct decoder *dp){
@@ -2669,20 +2717,12 @@ static bool link_voice(struct decoder *dp){
   }
   pthread_mutex_unlock(&Sites_mutex);
   if(dp->voice && dp->rx == RX_PHASE2){
-    // One radiod channel, two timeslots, each its own streams. A trunked group call's streams
-    // have the talkgroup as their SSRC (p2_unit()); any other call's have the channel's SSRC for
-    // timeslot 0 and that plus one for timeslot 1, so two such calls on one channel don't share a
-    // stream. Channel SSRCs are radiod's kHz numbers, and P25 channels lie at least 6.25 kHz
-    // apart, so the one above a channel's is no other channel's
-    for(int t=0; t < 2; t++){
-      if(dp->slot[t].audio == NULL)
-	dp->slot[t].audio = p25_audio_create(Audio_group,Frames_group,dp->sp->ssrc + (uint32_t)t);
+    // One radiod channel, two timeslots, each its own streams
+    set_audio(dp,true);
+    for(int t=0; t < 2; t++)
       p25_alias_init(&dp->slot[t].alias);
-    }
-    p25_audio_destroy(dp->audio); // the Phase 1 streams are not used here
-    dp->audio = NULL;
-  } else if(dp->voice && dp->audio == NULL) // linked again as Phase 1 after Phase 2 (voice_moved())
-    dp->audio = p25_audio_create(Audio_group,Frames_group,dp->sp->ssrc);
+  } else if(dp->voice) // perhaps linked again as Phase 1 after Phase 2 (voice_moved())
+    set_audio(dp,false);
   if(dp->voice && Verbose)
     decoder_event(dp,dp->samples,"voice channel (%s) for calls granted on ssrc %u, receiver %s",
 		  dp->rx == RX_PHASE2 ? "Phase 2, two timeslots" : "Phase 1",dp->site->ssrc,
@@ -2958,19 +2998,14 @@ static void choose(struct decoder *dp,enum receiver rx){
       delete_p25p1(dp->p25);
     dp->p25 = NULL;
     // Phase 2 streams, as for a voice channel: the traffic timeslot of a TDMA control channel
-    p25_audio_destroy(dp->audio);
-    dp->audio = NULL;
-    for(int t=0; t < 2; t++){
-      if(dp->slot[t].audio == NULL)
-	dp->slot[t].audio = p25_audio_create(Audio_group,Frames_group,dp->sp->ssrc + (uint32_t)t);
+    set_audio(dp,true);
+    for(int t=0; t < 2; t++)
       p25_alias_init(&dp->slot[t].alias);
-    }
   } else {
     if(dp->p2 != NULL)
       delete_p25p2(dp->p2);
     dp->p2 = NULL;
-    if(dp->audio == NULL) // chosen again after a change of sample rate
-      dp->audio = p25_audio_create(Audio_group,Frames_group,dp->sp->ssrc);
+    set_audio(dp,false); // perhaps chosen again after a change of sample rate
   }
   if(Verbose)
     decoder_event(dp,dp->block_start,"receiver %s: the first to decode, after %.2f s",

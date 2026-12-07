@@ -207,7 +207,10 @@ The voice stream (\-R) is 8 kHz mono 16-bit audio, one RTP packet per 20 ms,
 with status packets as radiod sends them. A trunked group call's stream has
 the talkgroup number as its SSRC; any other call, and a conventional channel,
 uses the voice channel's SSRC (on timeslot 1 of a Phase 2 channel, that plus
-one). The frame stream (\-F) has the same SSRC,
+one), or the next number above it that no other such stream has; a talkgroup
+whose number is one of those streams' is sent on its channel's stream instead.
+RTP sequence numbers are counted per stream, whichever channel sends it.
+The frame stream (\-F) has the same SSRC,
 timestamps and marker bits, one packet per vocoder frame.
 .PP
 The status of both streams carries the voice frequency, a description such as

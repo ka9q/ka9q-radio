@@ -112,9 +112,12 @@ enum p25_audio_label {
 // One channel's streams; used only by that channel's decode thread
 struct p25_audio;
 // Speech to 'pcm' (NULL: none; also none when built without a vocoder), frames to 'frames'
-// (NULL: none). NULL when there is neither
+// (NULL: none). NULL when there is neither. 'ssrc' is the number wanted for its own streams
+// (those no p25_audio_set_stream() names): it gets that one unless another p25_audio has it,
+// else the first above it that is free, and keeps it until destroyed
 struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc);
 void p25_audio_destroy(struct p25_audio *a); // ends a transmission in progress
+uint32_t p25_audio_ssrc(struct p25_audio const *a); // the number it got
 // Times ('when') are the IQ sender's clock, ns since the GPS epoch (0: not known, use our own clock).
 // A transmission's first RTP timestamp is that clock at 8 kHz, so a recording lines up with the
 // IQ stream; within a transmission timestamps advance 160 per frame. Both streams of a channel
@@ -144,8 +147,9 @@ void p25_audio_frame(struct p25_audio *a,struct p25_frame const *frame,int64_t w
 void p25_audio_burst(struct p25_audio *a,struct p25p2_burst const *burst,int64_t when,enum p25_audio_label label);
 // The trunking logic ended the call on this channel: the transmission ends
 void p25_audio_call_end(struct p25_audio *a);
-// The streams' SSRC and the description their status carries (NULL: built from the voice
-// channel's own link control). A change of SSRC ends a transmission in progress
+// The streams' SSRC (0: its own) and the description their status carries (NULL: built from the
+// voice channel's own link control). A change of SSRC ends a transmission in progress. An SSRC
+// that is another p25_audio's own is not used: the streams stay its own
 void p25_audio_set_stream(struct p25_audio *a,uint32_t ssrc,char const *description);
 // Diagnostics: called with each voice unit's time and position (Phase 1: dibit; Phase 2: its
 // first frame's index) just before it is sent as clear

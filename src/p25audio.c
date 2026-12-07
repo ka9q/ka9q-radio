@@ -132,8 +132,9 @@
 // Status_interval data packets, as radiod sends them. Frames lost within a transmission are
 // filled (repeated then muted in speech, flagged lost in frames) so the timestamps stay
 // continuous; a gap longer than Hang, in frames or in sender time, starts a new transmission
-// instead. Sequence numbers are kept per SSRC in the shared group, so a talkgroup's stream stays
-// continuous when its calls move between channels.
+// instead. Sequence numbers are counted per SSRC in the shared group, a packet at a time
+// (take_seq()), so a talkgroup's stream stays continuous when its calls move between channels
+// and no number is sent twice when two channels carry it at once.
 
 // One vocoder frame is 20 ms; the RTP clock is the sender's clock at 8 kHz
 #define NS_PER_SAMPLE (BILLION / P25_AUDIO_SAMPRATE)          // 125,000
@@ -302,11 +303,12 @@ struct p25_audio_group {
   uint8_t pt;                           // RTP payload type
   atomic_flag send_error_logged;
   // RTP sequence numbers by SSRC. A trunked talkgroup's stream moves between channels (each its
-  // own struct p25_audio), so its numbering is kept here to stay continuous for the listener
+  // own struct p25_audio), so its numbering is kept here to stay continuous for the listener,
+  // and every packet takes its number from here (take_seq())
   pthread_mutex_t lock;
   struct {
     uint32_t ssrc;
-    uint16_t seq;
+    uint16_t seq;                       // of the SSRC's next packet
     bool used;
   } seqs[64];
   int next_seq;                         // slot reused next when the table is full
@@ -411,20 +413,16 @@ void p25_audio_close(struct p25_audio_group *g){
   FREE(g);
 }
 
-// The next sequence number for a stream, and the one after its last packet when it stops
-static uint16_t get_seq(struct p25_audio_group *g,uint32_t ssrc){
-  uint16_t seq = (uint16_t)random();
-  pthread_mutex_lock(&g->lock);
-  for(int i=0; i < (int)(sizeof g->seqs / sizeof g->seqs[0]); i++){
-    if(g->seqs[i].used && g->seqs[i].ssrc == ssrc){
-      seq = g->seqs[i].seq;
-      break;
-    }
-  }
-  pthread_mutex_unlock(&g->lock);
-  return seq;
-}
-static void put_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t seq){
+// The sequence number of one packet of the stream 'ssrc'. The group counts them, a packet at a
+// time, because two channels can be sending the same stream at once: a talkgroup granted on a
+// second channel while its transmission on the first has not ended (a missed terminator, until
+// the hang time runs out), or carried by two sites. Were each channel to read the number when a
+// transmission starts and leave its own when it ends, the second would start from a number the
+// first has gone past, and the listener would drop its packets as duplicates. An SSRC not in
+// the table starts at 'first', the sender's own count: a random number at the start of a
+// transmission, then one past its last packet, so a stream whose entry was reused for another
+// SSRC meanwhile (the table holds 64) carries on where it was
+static uint16_t take_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t first){
   int const n = (int)(sizeof g->seqs / sizeof g->seqs[0]);
   pthread_mutex_lock(&g->lock);
   int slot = -1;
@@ -440,10 +438,14 @@ static void put_seq(struct p25_audio_group *g,uint32_t ssrc,uint16_t seq){
     slot = g->next_seq;
     g->next_seq = (g->next_seq + 1) % n;
   }
-  g->seqs[slot].ssrc = ssrc;
-  g->seqs[slot].seq = seq;
-  g->seqs[slot].used = true;
+  if(!g->seqs[slot].used || g->seqs[slot].ssrc != ssrc){
+    g->seqs[slot].ssrc = ssrc;
+    g->seqs[slot].seq = first;
+    g->seqs[slot].used = true;
+  }
+  uint16_t const seq = g->seqs[slot].seq++;
   pthread_mutex_unlock(&g->lock);
+  return seq;
 }
 
 
@@ -482,7 +484,7 @@ struct voice_unit {
 // One RTP stream: speech or frames
 struct outstream {
   struct p25_audio_group *group; // NULL: this stream is off
-  uint16_t seq;
+  uint16_t seq;            // the next packet's sequence number if the group has none for the SSRC (take_seq())
   uint32_t timestamp;      // RTP timestamp of the next frame
   int64_t next_time;       // sender's time of that frame; timestamp == next_time / NS_PER_SAMPLE
   bool active;             // in a transmission
@@ -498,11 +500,12 @@ struct outstream {
 };
 
 struct p25_audio {
+  struct p25_audio *next;  // in Audio_list
   struct outstream pcm;
   struct outstream frm;
   struct p25_vocoder *vocoder[2]; // by codec; NULL without speech output
-  uint32_t channel_ssrc;   // the voice channel's
-  uint32_t ssrc;           // the streams': the channel's, or what p25_audio_set_stream() chose
+  uint32_t channel_ssrc;   // its own: the voice channel's, or the next above that no other has. Never changes
+  uint32_t ssrc;           // the streams': its own, or what p25_audio_set_stream() chose
 
   // What the status carries
   double frequency;
@@ -545,6 +548,30 @@ struct p25_audio {
   struct p25_audio_stats stats;
 };
 
+// SSRCs. Each p25_audio has a number of its own, for the streams that are not a talkgroup's:
+// the one asked for (the voice channel's SSRC; on timeslot 1 of a Phase 2 carrier, that plus
+// one), unless another p25_audio has it, and then the first above it that none has. radiod's
+// numbers are frequencies in kHz and P25 channels are at least 6.25 kHz apart, so normally it is
+// the one asked for; but radiod gives a second channel on a frequency the next number up, which
+// is the first's timeslot 1; channels numbered by hand can be one apart; and two radiods can
+// each have a channel of the same number. A group call's streams have the talkgroup as their
+// SSRC (p25_audio_set_stream()), on whichever channel, unless that number is some other
+// p25_audio's own: then the call goes out as its channel's own. So no two streams with
+// different contents share an SSRC, and a channel's own number is stable while the channel
+// lasts. All of them are in this list, whichever output group they send to: a channel's speech
+// and frames have the same SSRC
+static pthread_mutex_t Audio_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct p25_audio *Audio_list;
+
+// Is 'ssrc' the own number of a p25_audio other than 'a'? Audio_lock held
+static bool ssrc_owned(uint32_t ssrc,struct p25_audio const *a){
+  for(struct p25_audio const *b = Audio_list; b != NULL; b = b->next){
+    if(b != a && b->channel_ssrc == ssrc)
+      return true;
+  }
+  return false;
+}
+
 struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_group *frames,uint32_t ssrc){
   if(pcm != NULL && p25_vocoder_name(P25_CODEC_IMBE) == NULL)
     pcm = NULL; // built without a vocoder
@@ -565,7 +592,13 @@ struct p25_audio *p25_audio_create(struct p25_audio_group *pcm,struct p25_audio_
   }
   a->pcm.group = pcm;
   a->frm.group = frames;
+  pthread_mutex_lock(&Audio_lock);
+  while(ssrc == 0 || ssrc_owned(ssrc,a)) // 0 is p25_audio_set_stream()'s "its own"
+    ssrc++;
   a->channel_ssrc = a->ssrc = ssrc;
+  a->next = Audio_list;
+  Audio_list = a;
+  pthread_mutex_unlock(&Audio_lock);
   // Where the 2V falls among a timeslot's five voice bursts, as p25p2 numbers the superframe's
   // slots: learned from the first 2V; this is where the real recording has it
   a->p2_k2 = 2;
@@ -579,9 +612,21 @@ void p25_audio_destroy(struct p25_audio *a){
   if(a == NULL)
     return;
   end_transmission(a);
+  pthread_mutex_lock(&Audio_lock);
+  for(struct p25_audio **bp = &Audio_list; *bp != NULL; bp = &(*bp)->next){
+    if(*bp == a){
+      *bp = a->next;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&Audio_lock);
   p25_vocoder_destroy(a->vocoder[P25_CODEC_IMBE]);
   p25_vocoder_destroy(a->vocoder[P25_CODEC_AMBE2]);
   FREE(a);
+}
+
+uint32_t p25_audio_ssrc(struct p25_audio const *a){
+  return a != NULL ? a->channel_ssrc : 0;
 }
 
 void p25_audio_get_stats(struct p25_audio const *a,struct p25_audio_stats *stats){
@@ -686,7 +731,7 @@ static void send_status(struct p25_audio *a,struct outstream *s,bool closing){
 static void start_spurt(struct p25_audio *a,struct outstream *s,int64_t start,enum p25_codec codec){
   s->next_time = start - start % NS_PER_SAMPLE;
   s->timestamp = (uint32_t)(s->next_time / NS_PER_SAMPLE);
-  s->seq = get_seq(s->group,a->ssrc);
+  s->seq = (uint16_t)random();
   s->active = true;
   s->marker = true;
   s->status_count = 0;     // status goes out ahead of the first data: pcmrecord creates its session only from status
@@ -704,7 +749,6 @@ static void end_stream(struct p25_audio *a,struct outstream *s){
   send_status(a,s,true);
   s->active = false;
   s->last_sent = 0;
-  put_seq(s->group,a->ssrc,s->seq);
 }
 
 void p25_audio_end(struct p25_audio *a){
@@ -717,6 +761,7 @@ void p25_audio_end(struct p25_audio *a){
 // One packet of 'len' octets at the stream's next timestamp
 static void send_packet(struct p25_audio *a,struct outstream *s,uint8_t const *payload,int len){
   struct p25_audio_group * const g = s->group;
+  s->seq = take_seq(g,a->ssrc,s->seq);
   struct rtp_header rtp = {
     .version = RTP_VERS,
     .type = g->pt,
@@ -1342,6 +1387,14 @@ void p25_audio_call_end(struct p25_audio *a){
 void p25_audio_set_stream(struct p25_audio *a,uint32_t ssrc,char const *description){
   if(a == NULL)
     return;
+  if(ssrc != 0 && ssrc != a->channel_ssrc){
+    // Not a number that is another channel's own (see "SSRCs" above). Asked at every voice
+    // unit, so a call already on the air when such a channel appears moves at its next unit
+    pthread_mutex_lock(&Audio_lock);
+    if(ssrc_owned(ssrc,a))
+      ssrc = 0;
+    pthread_mutex_unlock(&Audio_lock);
+  }
   if(ssrc == 0)
     ssrc = a->channel_ssrc;
   if(ssrc != a->ssrc){
