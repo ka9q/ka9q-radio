@@ -559,7 +559,10 @@ float soapy_atten(struct frontend * const frontend, float atten){
 static void process_cs16(struct sdrstate *sdr,size_t const count){
   struct frontend * const frontend = sdr->frontend;
   int16_t const *input = sdr->input;
-  float complex * const output = frontend->in.input_write_pointer.c;
+  float complex *output = frontend->in.input_write_pointer.c;
+  // A read can be longer than the filter input ring, so hand over each block as it fills
+  int room = frontend->in.ilen - frontend->in.wcnt; // Samples left in the current block
+  int n = 0;
   float energy = 0;
   uint64_t overranges = 0;
   for(size_t i=0; i < count; i++){
@@ -569,11 +572,17 @@ static void process_cs16(struct sdrstate *sdr,size_t const count){
     overranges += over;
     frontend->samp_since_over = over ? 0 : frontend->samp_since_over + 1;
     energy += (float)ii * ii + (float)qq * qq;
-    output[i] = (float complex)(sdr->scale * (ii + I * (float)qq));
+    output[n++] = (float complex)(sdr->scale * (ii + I * (float)qq));
+    if(n == room){
+      write_cfilter(&frontend->in,NULL,n); // Block complete: update write pointer, invoke FFT
+      output = frontend->in.input_write_pointer.c;
+      room = frontend->in.ilen;
+      n = 0;
+    }
   }
   frontend->overranges += overranges;
   frontend->samples += count;
-  write_cfilter(&frontend->in,NULL,count);
+  write_cfilter(&frontend->in,NULL,n); // Update write pointer for the rest
   if(count != 0 && isfinite(energy)){
     float const alpha = -expm1f(-(float)count / (0.1f * frontend->samprate));
     frontend->if_power += alpha * (energy / count - frontend->if_power);
@@ -582,7 +591,10 @@ static void process_cs16(struct sdrstate *sdr,size_t const count){
 static void process_cf32(struct sdrstate * const sdr,size_t const count){
   struct frontend * const frontend = sdr->frontend;
   float const * const input = sdr->input;
-  float complex * const output = frontend->in.input_write_pointer.c;
+  float complex *output = frontend->in.input_write_pointer.c;
+  // A read can be longer than the filter input ring, so hand over each block as it fills
+  int room = frontend->in.ilen - frontend->in.wcnt; // Samples left in the current block
+  int n = 0;
   float energy = 0;
   uint64_t overranges = 0;
   for(size_t i=0; i < count; i++){
@@ -592,11 +604,17 @@ static void process_cf32(struct sdrstate * const sdr,size_t const count){
     overranges += over;
     frontend->samp_since_over = over ? 0 : frontend->samp_since_over + 1;
     energy += (float)ii * ii + (float)qq * qq;
-    output[i] = sdr->scale * (ii + I * qq);
+    output[n++] = sdr->scale * (ii + I * qq);
+    if(n == room){
+      write_cfilter(&frontend->in,NULL,n); // Block complete: update write pointer, invoke FFT
+      output = frontend->in.input_write_pointer.c;
+      room = frontend->in.ilen;
+      n = 0;
+    }
   }
   frontend->overranges += overranges;
   frontend->samples += count;
-  write_cfilter(&frontend->in,NULL,count);
+  write_cfilter(&frontend->in,NULL,n); // Update write pointer for the rest
   if(count != 0 && isfinite(energy)){
     float const alpha = -expm1f(-(float)count / (0.1f * frontend->samprate));
     frontend->if_power += alpha * (energy / count - frontend->if_power);
@@ -605,7 +623,10 @@ static void process_cf32(struct sdrstate * const sdr,size_t const count){
 static void process_cs8(struct sdrstate * const sdr,size_t const count){
   struct frontend * const frontend = sdr->frontend;
   int8_t const * const input = sdr->input;
-  float complex * const output = frontend->in.input_write_pointer.c;
+  float complex *output = frontend->in.input_write_pointer.c;
+  // A read can be longer than the filter input ring, so hand over each block as it fills
+  int room = frontend->in.ilen - frontend->in.wcnt; // Samples left in the current block
+  int n = 0;
   float energy = 0;
   uint64_t overranges = 0;
   for(size_t i=0; i < count; i++){
@@ -616,11 +637,17 @@ static void process_cs8(struct sdrstate * const sdr,size_t const count){
     overranges += over;
     frontend->samp_since_over = over ? 0 : frontend->samp_since_over + 1;
     energy += (float)ii * ii + (float)qq * qq;
-    output[i] = (float complex)(sdr->scale * (ii + I * (float)qq));
+    output[n++] = (float complex)(sdr->scale * (ii + I * (float)qq));
+    if(n == room){
+      write_cfilter(&frontend->in,NULL,n); // Block complete: update write pointer, invoke FFT
+      output = frontend->in.input_write_pointer.c;
+      room = frontend->in.ilen;
+      n = 0;
+    }
   }
   frontend->overranges += overranges;
   frontend->samples += count;
-  write_cfilter(&frontend->in,NULL,count);
+  write_cfilter(&frontend->in,NULL,n); // Update write pointer for the rest
   if(count != 0 && isfinite(energy)){
     float const alpha = -expm1f(-(float)count / (0.1f * frontend->samprate));
     frontend->if_power += alpha * (energy / count - frontend->if_power);

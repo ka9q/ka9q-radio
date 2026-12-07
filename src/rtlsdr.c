@@ -314,7 +314,10 @@ static void rx_callback(uint8_t * const buf, uint32_t len, void * const ctx){
   float energy = 0;
   struct frontend *frontend = ctx;
   struct sdr *sdr = (struct sdr *)frontend->context;
-  float complex * const wptr = frontend->in.input_write_pointer.c;
+  float complex *wptr = frontend->in.input_write_pointer.c;
+  // A transfer can be longer than the filter input ring, so hand over each block as it fills
+  int room = frontend->in.ilen - frontend->in.wcnt; // Samples left in the current block
+  int n = 0;
 
   for(int i=0; i < sampcount; i++){
     if(buf[2*i] == 0 || buf[2*i] == 255){
@@ -331,9 +334,15 @@ static void rx_callback(uint8_t * const buf, uint32_t len, void * const ctx){
     // Excess-128
     float complex samp = CMPLXF((int)buf[2*i] - 128.f, (int)buf[2*i+1] - 128.f);
     energy += cnrmf(samp);
-    wptr[i] = sdr->scale * samp;
+    wptr[n++] = sdr->scale * samp;
+    if(n == room){
+      write_cfilter(&frontend->in,NULL,n); // Block complete: update write pointer, invoke FFT
+      wptr = frontend->in.input_write_pointer.c;
+      room = frontend->in.ilen;
+      n = 0;
+    }
   }
-  write_cfilter(&frontend->in,NULL,sampcount); // Update write pointer, invoke FFT
+  write_cfilter(&frontend->in,NULL,n); // Update write pointer for the rest
   if(sampcount != 0 && isfinite(energy))
     frontend->if_power += Power_smooth * (energy / sampcount - frontend->if_power);
   frontend->samples += sampcount;
