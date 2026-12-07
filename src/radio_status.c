@@ -845,14 +845,18 @@ static unsigned long encode_radio_status(struct frontend const * const frontend,
     encode_float(&bp, SPECTRUM_OVERLAP, chan->spectrum.overlap);
     // encode bin data here? maybe change this, it can be a lot
     // Also need to unwrap this, frequency data is dc....max positive max negative...least negative
-    if(chan->spectrum.bin_data == NULL)
-      break;
     // bin_count is the latest request; bin_data may not have been resized to it yet
-    if(chan->spectrum.bin_count > chan->spectrum.bin_data_size)
+    if(chan->spectrum.bin_data == NULL || chan->spectrum.bin_count > chan->spectrum.bin_data_size)
       break;
-    // Will it fit? Leave a little room for what follows
-    if((size_t)chan->spectrum.bin_count * (chan->demod_type == SPECT_DEMOD ? sizeof(float) : 1) + 128 > (size_t)(packet + len - bp))
+    // BIN_COUNT comes straight from the network and isn't limited, but the packet buffer
+    // (PKTSIZE on the caller's stack) is. 17,000 float bins wrote past the end of it and
+    // crashed radiod. Leave the bin data out of a status that can't hold it, keeping room
+    // for the bin data header, base/step and the few fields that follow (at most ~70 bytes)
+    if((unsigned long)(bp - packet) + 100 + chan->spectrum.bin_count * (chan->demod_type == SPECT_DEMOD ? sizeof(float) : 1) > len){
+      if(Verbose > 1)
+	fprintf(stderr,"%s: %d bins won't fit in a status packet\n",chan->name,chan->spectrum.bin_count);
       break;
+    }
     if(chan->demod_type == SPECT_DEMOD)
       encode_vector(&bp,BIN_DATA,chan->spectrum.bin_data,chan->spectrum.bin_count);
     else {
