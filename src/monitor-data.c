@@ -107,13 +107,14 @@ void *dataproc(void *arg){
     // Convert RTP header to host format
     uint8_t const *dp = ntoh_rtp(&pkt->rtp,pkt->content);
     pkt->data = dp;
-    pkt->len = size - (dp - pkt->content);
-    if(pkt->rtp.pad){
-      pkt->len -= dp[pkt->len-1];
+    ssize_t len = size - (dp - pkt->content); // Signed: a bad header or pad count can take it below zero
+    if(len > 0 && pkt->rtp.pad){
+      len -= dp[len-1];
       pkt->rtp.pad = 0;
     }
-    if(pkt->len <= 0)
+    if(len <= 0)
       continue; // Used to be an assert, but would be triggered by bogus packets
+    pkt->len = len;
     kick_output(); // Ensure output thread is running
     // Find appropriate session; create new one if necessary
     sess_t * const sp = lookup_or_create_session(&sender,pkt->rtp.ssrc);
