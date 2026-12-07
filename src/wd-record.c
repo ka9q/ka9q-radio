@@ -1588,7 +1588,7 @@ static int send_wav_queue(struct session * const sp,bool flush){
 void extract_source(uint8_t const * const buffer,int length){
   uint8_t const *cp = buffer;
 
-  while(cp - buffer < length){
+  while(cp + 1 - buffer < length){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)

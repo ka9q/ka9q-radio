@@ -145,7 +145,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 
   // First pass to execute any PRESET command first
   uint8_t const *cp = buffer;
-  while(cp < buffer + length){
+  while(cp < buffer + length - 1){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
     if(type == EOL)
       break; // end of list, no length
@@ -154,7 +154,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
       if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
-	break; // length doesn't fit in optlen or runs past the end of the packet
+	break; // length field runs off the end of the packet; don't read past it
       optlen = 0;
       while(length_of_length > 0){
 	optlen <<= 8;
@@ -188,7 +188,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
   }
   // Second pass
   cp = buffer;
-  while(cp < buffer + length){
+  while(cp < buffer + length - 1){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)
@@ -199,7 +199,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
       if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
-	break; // length doesn't fit in optlen or runs past the end of the packet
+	break; // length field runs off the end of the packet; don't read past it
       optlen = 0;
       while(length_of_length > 0){
 	optlen <<= 8;
@@ -678,7 +678,7 @@ bool is_poll(uint8_t const * const buffer,int const length){
 
   // First pass to execute any PRESET command first
   uint8_t const *cp = buffer;
-  while(cp < buffer + length){
+  while(cp < buffer + length - 1){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
     if(type == EOL)
       break; // end of list, no length
@@ -687,7 +687,7 @@ bool is_poll(uint8_t const * const buffer,int const length){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
       if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
-	break; // length doesn't fit in optlen or runs past the end of the packet
+	break; // length field runs off the end of the packet; don't read past it
       optlen = 0;
       while(length_of_length > 0){
 	optlen <<= 8;

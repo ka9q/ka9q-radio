@@ -391,7 +391,7 @@ int main(int argc,char *argv[]){
       continue; // ignore non-response; go back and receive again
 
     // Process response
-    while(cp < response_buffer + length){
+    while(cp + 1 < response_buffer + length){ // need at least a type and a length byte
       enum status_type type = *cp++;
       if(type == EOL)
 	break;

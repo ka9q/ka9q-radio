@@ -1389,7 +1389,7 @@ static void process_mouse(chan_t *chan,uint8_t **bpp){
 static bool for_us(uint8_t const *buffer,size_t length,uint32_t ssrc){
   uint8_t const *cp = buffer;
 
-  while(cp < &buffer[length]){
+  while(cp + 1 < &buffer[length]){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)

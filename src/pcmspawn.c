@@ -310,7 +310,7 @@ void * status(void *p){
       // Parse radio status for PCM output socket
       uint8_t const *cp = buffer+1;
 
-      while(cp - buffer < length){
+      while(cp + 1 - buffer < length){ // need at least a type and a length byte
 	enum status_type const type = *cp++;
 
 	if(type == EOL)

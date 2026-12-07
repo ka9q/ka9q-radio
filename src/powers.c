@@ -341,7 +341,7 @@ int extract_powers(float *power,int npower,uint64_t *time,double *freq,float *rb
   uint8_t const *cp = buffer;
   int l_count = 0;
 
-  while(cp < &buffer[length]){
+  while(cp + 1 < &buffer[length]){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)

@@ -18,7 +18,7 @@
 void dump_metadata(FILE *fp,uint8_t const * const buffer,size_t length,bool newline){
   uint8_t const *cp = buffer;
 
-  while(cp < buffer + length){
+  while(cp + 1 < buffer + length){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)
