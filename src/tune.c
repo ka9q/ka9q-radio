@@ -395,10 +395,14 @@ int main(int argc,char *argv[]){
       enum status_type type = *cp++;
       if(type == EOL)
 	break;
+      if(cp >= response_buffer + length)
+        break; // no length byte
       unsigned int optlen = *cp++;
       if(optlen & 0x80){
          // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
          int length_of_length = optlen & 0x7f;
+         if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > response_buffer + length)
+           break; // length field is too long or runs past the packet
          optlen = 0;
          while(length_of_length > 0){
             optlen <<= 8;
