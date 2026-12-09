@@ -1,3 +1,10 @@
+ka9q-radio (2026.12.09-1-trixie1) trixie; urgency=medium
+
+  * commit f240ded60398395a19e7303e114a1b3aaf0f3e00
+  * new linear AGC
+
+ -- Phil Karn <karn@ka9q.net>  Wed, 09 Dec 2026 00:01:42 -0800
+
 ka9q-radio (2026.11.02-1-trixie1) trixie; urgency=medium
 
   * commit ad53ecd341c8464e5813e6feb66be37a1e966982
