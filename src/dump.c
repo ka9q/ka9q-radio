@@ -18,16 +18,18 @@
 void dump_metadata(FILE *fp,uint8_t const * const buffer,size_t length,bool newline){
   uint8_t const *cp = buffer;
 
-  while(cp < buffer + length){
+  while(cp + 1 < buffer + length){ // need at least a type and a length byte
     enum status_type const type = *cp++; // increment cp to length field
 
     if(type == EOL)
       break; // End of list
 
-    int optlen = *cp++;
+    unsigned int optlen = *cp++;
     if(optlen & 0x80){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
+      if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
+	break; // length doesn't fit in optlen or runs past the end of the packet
       optlen = 0;
       while(length_of_length > 0){
 	optlen <<= 8;
@@ -471,7 +473,7 @@ void dump_metadata(FILE *fp,uint8_t const * const buffer,size_t length,bool newl
       fprintf(fp,"lifetime %u frames",decode_int(cp,optlen));
       break;
     default:
-      fprintf(fp,"unknown type %d length %d",type,optlen);
+      fprintf(fp,"unknown type %d length %u",type,optlen);
       break;
     }
     cp += optlen;
