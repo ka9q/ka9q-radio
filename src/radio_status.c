@@ -25,6 +25,12 @@
 #include "timing.h"
 #include "defaults.h"
 
+// Lifetime of a dynamic channel created by a command packet when neither the
+// template nor the packet sets one. Without it, one poll for an unused SSRC
+// creates a channel that runs until radiod restarts. Send LIFETIME 0 to keep a
+// dynamic channel forever.
+static double const Dynamic_lifetime = 20; // seconds
+
 static unsigned long encode_radio_status(struct frontend const *frontend,chan_t const *chan,uint8_t *packet, unsigned long len);
 
 // Radio status reception and transmission thread
@@ -79,6 +85,8 @@ void *radio_status(void *arg){
 	  pthread_mutex_unlock(&chan->status.lock); // can't happen
 	  break;
 	case CHANNEL_STARTING:
+	  if(chan->lifestart <= 0)
+	    chan->lifestart = chan->lifetime = llrint(Dynamic_lifetime / Blocktime);
 	  pthread_mutex_lock(&Channel_list_mutex);
 	  chan->state = CHANNEL_RUNNING;
 	  pthread_mutex_unlock(&Channel_list_mutex);
