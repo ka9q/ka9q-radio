@@ -375,8 +375,8 @@ int loadconfig(char const *file){
 	sin->sin_family = AF_INET;
 	sin->sin_addr.s_addr = htonl(make_maddr(Metadata_dest_string));
 	sin->sin_port = htons(DEFAULT_STAT_PORT);
-      } else {
-	fprintf(stderr,"Can't resolve status = %s\n", status);
+	if(use_dns)
+	  fprintf(stderr,"Can't resolve status = %s; using a hashed multicast address\n", status);
       }
     }
   }
