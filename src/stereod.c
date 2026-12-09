@@ -251,13 +251,14 @@ int main(int argc,char * const argv[]){
     // Extract and convert RTP header to host format
     uint8_t const *dp = ntoh_rtp(&pkt->rtp,pkt->content);
     pkt->data = dp;
-    pkt->len = size - (dp - pkt->content);
-    if(pkt->rtp.pad){
-      pkt->len -= dp[pkt->len-1];
+    ssize_t len = size - (dp - pkt->content); // Signed: a bad header or pad count can take it below zero
+    if(len > 0 && pkt->rtp.pad){
+      len -= dp[len-1];
       pkt->rtp.pad = 0;
     }
-    if(pkt->len <= 0)
+    if(len <= 0)
       continue; // Used to be an assert, but would be triggered by bogus packets
+    pkt->len = len;
 
     // Find appropriate session; create new one if necessary
     struct session *sp = lookup_session((const struct sockaddr *)&sender,pkt->rtp.ssrc);
