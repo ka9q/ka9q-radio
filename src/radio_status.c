@@ -25,6 +25,19 @@
 #include "timing.h"
 #include "defaults.h"
 
+// True if a decoded destination is an IPv4 or IPv6 multicast address
+static bool is_multicast_dest(struct sockaddr_storage const *ss){
+  if(ss->ss_family == AF_INET){
+    struct sockaddr_in const *sin = (struct sockaddr_in const *)ss;
+    return IN_MULTICAST(ntohl(sin->sin_addr.s_addr));
+  }
+  if(ss->ss_family == AF_INET6){
+    struct sockaddr_in6 const *sin6 = (struct sockaddr_in6 const *)ss;
+    return IN6_IS_ADDR_MULTICAST(&sin6->sin6_addr);
+  }
+  return false;
+}
+
 static unsigned long encode_radio_status(struct frontend const *frontend,chan_t const *chan,uint8_t *packet, unsigned long len);
 
 // Radio status reception and transmission thread
@@ -590,7 +603,16 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case OUTPUT_DATA_DEST_SOCKET:
       {
 	// Actually sets both data and status, overriding port numbers
-	decode_socket(&chan->output.dest_socket,cp,optlen);
+	struct sockaddr_storage dest = {0};
+	decode_socket(&dest,cp,optlen);
+	if(!Unicast_dest && !is_multicast_dest(&dest)){
+	  // Anyone who can reach the control group could otherwise send this
+	  // channel's stream to any host. Allow with unicast-dest = yes in [global]
+	  if(Verbose)
+	    fprintf(stderr,"%s: ignoring unicast output data destination (unicast-dest not set)\n",chan->name);
+	  break;
+	}
+	chan->output.dest_socket = dest;
 	setport(&chan->output.dest_socket,DEFAULT_RTP_PORT);
 	chan->status.dest_socket = chan->output.dest_socket;
 	setport(&chan->status.dest_socket,DEFAULT_STAT_PORT);

@@ -176,6 +176,15 @@ from *radiod* run on the same physical system.
 
 Note that *ttl* can only be set globally, not in individual demodulator sections.
 
+### unicast-dest = (optional, default no)
+
+When **no**, *radiod* ignores a command that sets a channel's output
+data destination (OUTPUT_DATA_DEST_SOCKET, e.g. **tune -D**) to a
+unicast address; multicast destinations are always accepted. Anyone
+who can send to the control group could otherwise point a channel's
+stream at any host. Set **unicast-dest = yes** to accept unicast
+destinations.
+
 ### tos = (optional, default 48)
 
 Sets the Internet Protocol Type-of-Service (TOS) field in all outbound traffic.

@@ -105,6 +105,7 @@ static char const *Global_keys[] = {
   "status",
   "tos",
   "ttl",
+  "unicast-dest",
   "update",
   "verbose",
   "wisdom-file",
@@ -128,6 +129,7 @@ dictionary const *Preset_table;   // Table of presets, usually in /usr/local/sha
 int Output_fd = -1; // Unconnected socket used for output when ttl > 0
 int Output_fd0 = -1; // Unconnected socket used for local loopback when ttl = 0
 int Ctl_fd = -1;     // File descriptor for receiving user commands
+bool Unicast_dest = false; // Accept a unicast OUTPUT_DATA_DEST_SOCKET command ([global] unicast-dest)
 
 static long const BILLION = 1000000000;
 
@@ -314,6 +316,7 @@ int loadconfig(char const *file){
   int const ip_tos = config_getint(Configtable,GLOBAL,"tos",DEFAULT_IP_TOS);
   Static_avahi = config_getboolean(Configtable,GLOBAL,"static",false);
   Affinity = config_getboolean(Configtable,GLOBAL,"affinity",false);
+  Unicast_dest = config_getboolean(Configtable,GLOBAL,"unicast-dest",false);
   bool const use_dns = config_getboolean(Configtable,GLOBAL,"dns",false);
   {
     static char default_wisdom_file[PATH_MAX];
