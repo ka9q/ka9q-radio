@@ -140,49 +140,38 @@ int demod_linear(void *arg){
 	 At 12 kHz, 2 ms is 24 samples which should be large enough to give a good average
       */
       float peak_level = 0;
-      {
-	// Divide into 2 ms slices. Hopefully divides evenly (it does for the usual sampling rates and block times)
-	// Should handle fractions if that ever happens
-	int samples_per_slice = (int)lrint(N * .002 * blockrate);
-	samples_per_slice = samples_per_slice < 1 ? 1 : samples_per_slice; // guard in case of a large Blocktime
-	for(int n = 0; n + samples_per_slice < N; n += samples_per_slice){ // ignore any fragment at end
-	  float const slice_energy = energy(buffer + n, samples_per_slice);
-	  if(slice_energy > peak_level)
-	    peak_level = slice_energy;
-	}
-	peak_level = sqrtf(peak_level/samples_per_slice); // RMS power -> amplitude
+      float newgain = 0; // New gain target, if set
+      // Divide into 2 ms slices. Hopefully divides evenly (it does for the usual sampling rates and block times)
+      // Should handle fractions if that ever happens
+      int samples_per_slice = (int)lrint(N * .002 * blockrate);
+      samples_per_slice = samples_per_slice < 1 ? 1 : samples_per_slice; // guard in case of a large Blocktime
+      for(int n = 0; n + samples_per_slice < N; n += samples_per_slice){ // ignore any fragment at end
+	float const slice_energy = energy(buffer + n, samples_per_slice);
+	if(slice_energy > peak_level)
+	  peak_level = slice_energy;
       }
+      peak_level = sqrtf(peak_level/samples_per_slice); // RMS power -> amplitude
       if(peak_level * chan->output.gain > M_SQRT2 * chan->output.headroom){
 	// Peak is more than 3 dB above the headroom, immediately reduce gain but only for 80 ms
-	float const newgain = M_SQRT2f * chan->output.headroom / peak_level;
+	chan->output.gain = M_SQRT2f * chan->output.headroom / peak_level;
 	gain_change = 1;
-	chan->output.gain = newgain;
 	chan->linear.hangcount = (int)lrint(0.08 * samprate);
-      } else if(ampl * chan->output.gain > chan->output.headroom){
-	// Strong signal, reduce gain
-	// Don't do it instantly, but by the end of this block
-	float const newgain = chan->output.headroom / ampl;
-	// N-th root of newgain / gain
-	// Should this be in double precision to avoid imprecision when gain = - epsilon dB?
-	if(newgain > 0)
-	  gain_change = pow((double)newgain/chan->output.gain, invN); // can newgain ever <= 0?
-	chan->linear.hangcount = (int)lrint(chan->linear.hangtime * samprate);
-      } else if(bn * chan->output.gain > chan->linear.threshold * chan->output.headroom){
-	// Reduce gain to keep noise < threshold, same as for strong signal
-	// but don't touch hang timer
-	float const newgain = chan->linear.threshold * chan->output.headroom / bn;
-	if(newgain > 0)
-	  gain_change = pow((double)newgain/chan->output.gain, invN);
-      } else if(chan->linear.hangcount > 0){
-	// Waiting for AGC hang time to expire before increasing gain
-	chan->linear.hangcount -= N;
-      } else {
-	// Allow gain to increase at configured rate
-	// This needs to be sped up when there's a lot of gain to be recovered
-	// Maybe something like:
-	// if amplitude < headroom - threshold - 20 dB, increase gain 20 dB immediately?
-	gain_change = pow((double)chan->linear.recovery_rate, samptime);
-      }
+      } else
+	newgain = chan->output.headroom / ampl; // nominal gain target, will limited by noise, hang timer, recovery rate
+
+      float const noise_gain_limit = chan->linear.threshold * chan->output.headroom / bn;
+      if(newgain > noise_gain_limit)
+	newgain = noise_gain_limit;	// limit gain to keep noise under threshold
+      else if(newgain < chan->output.gain)
+	chan->linear.hangcount = (int)lrint(chan->linear.hangtime * samprate); // restart hang timer on gain reduction due to signal (not noise)
+
+      float const gain_rate_limit = chan->output.gain * pow((double)chan->linear.recovery_rate, (double)N/samprate); // double pow() for precision
+      if(newgain > gain_rate_limit)
+	newgain = gain_rate_limit;
+
+      if(newgain > 0)
+	gain_change = pow((double)newgain/chan->output.gain, invN); // gain change ratio per sample
+
       assert(isfinite(gain_change) && gain_change != 0);
     }
     // Final pass over signal block
