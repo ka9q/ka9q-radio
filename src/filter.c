@@ -444,7 +444,7 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
 
     for(int nn = slave->points + step; nn < master->ilen + master->impulse_length - 1; nn += step){
       if(goodchoice(nn)){
-	int nell = nn * ell / slave->points;
+	int nell = (int)((int64_t)nn * ell / slave->points); // nn * ell exceeds INT_MAX for outputs above ~2.3 MHz at 20 ms blocks
 	int nm = nn - nell + 1;
 	fprintf(stderr,"create_filter_output: N=%d is not an efficient blocksize for FFTW3.",slave->points);
 	fprintf(stderr," Next good choice is N = %d (L=%d, M=%d); set samprate = %d * blockrate\n",nn,nell,nm,nell);
@@ -453,7 +453,23 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
     }
   }
  done:;
-  slave->next_jobnum = master->next_jobnum;
+  // Start with the block after the newest one the FFT workers have finished, not with
+  // master->next_jobnum. next_jobnum is the next block the input thread will *submit*;
+  // when the FFT workers fall behind (e.g., a loaded Pi 5 with an RX888) the job queue
+  // grows without limit, and a new output starting at next_jobnum blocked in
+  // execute_filter_output() until the whole backlog drained - minutes after a day of
+  // uptime - so a newly created channel never answered its first command or sent RTP,
+  // while channels that already existed kept working.
+  // Every completed_jobs[] entry is UINT_MAX at startup, so this still yields job 0 then.
+  {
+    uint32_t newest = atomic_load_explicit(&master->completed_jobs[0], memory_order_acquire);
+    for(int i=1; i < master->nd; i++){
+      uint32_t const j = atomic_load_explicit(&master->completed_jobs[i], memory_order_acquire);
+      if((int)(j - newest) > 0)
+	newest = j;
+    }
+    slave->next_jobnum = newest + 1;
+  }
   return 0;
 }
 // Assist with choosing good blocksizes for FFTW3
