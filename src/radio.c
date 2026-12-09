@@ -1275,6 +1275,8 @@ int downconvert(chan_t * const chan){
     }
     pthread_mutex_unlock(&Frontend.status_mutex);
     execute_filter_output(&chan->filter.out,shift); // block until new data frame
+    if(chan->demod_type != SPECT_DEMOD && chan->demod_type != SPECT2_DEMOD)
+      skip_output(chan,chan->filter.out.blocks_skipped); // keep RTP time over blocks the filter jumped
     float complex * const restrict output = chan->filter.out.output.c;
     if(output == NULL){
       chan->filter.bin_shift = shift; // Needed by spectrum.c in wideband mode

@@ -703,6 +703,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   assert(slave != NULL);
   if(slave == NULL)
     return -1;
+  slave->blocks_skipped = 0; // ahead of every return, so a stale skip is never applied twice
   // We do have to modify the master's data structure, notably mutex locks
   // So the dereferenced pointer can't be const
   struct filter_in * restrict const master = slave->master;
@@ -751,6 +752,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
       // Too far behind, just reset and continue with what's there
       // I suppose I could look for the oldest available block
       slave->block_drops += blocks_behind; // there's a minor race here that might undercount the dropped blocks, but no big deal
+      slave->blocks_skipped = blocks_behind; // no output for these; the caller must advance its timestamps by them
       slave->next_jobnum = curjob;
     } else if(blocks_behind >= (int)master->nd){
       // the fft writer has lapped the ring buffer. Return a block of zeros and count a drop

@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <errno.h>
 #include <stdatomic.h>
+#include <math.h>
 #include <opus/opus.h>
 
 #include "misc.h"
@@ -248,6 +249,19 @@ int send_output(chan_t * restrict const chan, float const * restrict buffer, int
   else
     chan->output.queue_age = 0;
   return frames_sent;
+}
+
+// The filter jumped over 'blocks' blocks that produced no output (filter.c, 2+ ring lengths behind).
+// That time still elapsed, so advance the RTP timestamp over it, or every later sample is re-dated.
+// Flush first so queued frames keep their own timestamps; the muted send sets output.silent,
+// so the next packet carries the marker bit
+void skip_output(chan_t * restrict const chan,unsigned const blocks){
+  if(chan == NULL || blocks == 0 || chan->output.samprate == 0)
+    return;
+  int const frames = (int)lrint(chan->output.samprate * Blocktime);
+  send_output(chan,NULL,0,false);
+  for(unsigned i = 0; i < blocks; i++) // per block: no overflow, exact Opus scaling
+    send_output(chan,NULL,frames,true);
 }
 
 static int setup_opus(chan_t *chan){
