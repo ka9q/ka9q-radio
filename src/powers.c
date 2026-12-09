@@ -169,8 +169,8 @@ int main(int argc,char *argv[]){
     float powers[PKTSIZE / sizeof(float)]; // floats in a max size IP packet
     uint64_t time;
     double r_freq;
-    float r_rbw;
-    int r_avg;
+    float r_rbw = 0;
+    int r_avg = 0;
     size_t npower = 0;
     int tot_avg =0;
 
@@ -246,11 +246,12 @@ int main(int argc,char *argv[]){
 	dump_metadata(stderr,buffer+1,length-1,Details);
       }
       float power_tmp[PKTSIZE / sizeof(float)]; // floats in a max size IP packet
-      npower = extract_powers(power_tmp,sizeof powers / sizeof powers[0], &time,&r_freq,&r_rbw,&r_avg,Ssrc,buffer+1,length-1);
-      if(npower <= 0){
+      int const n = extract_powers(power_tmp,sizeof powers / sizeof powers[0], &time,&r_freq,&r_rbw,&r_avg,Ssrc,buffer+1,length-1);
+      if(n <= 0){ // Negative on error, which the unsigned npower can't hold
 	usleep(10000); // 10 millisec
 	continue; // probably doesn't contain bin data yet
       }
+      npower = n;
       for(unsigned i=0; i < npower; i++){
 	float p = power_tmp[i];
 	if(isfinite(p))
@@ -259,7 +260,8 @@ int main(int argc,char *argv[]){
       tot_avg += r_avg; // Number of FFTs actually averaged
 
       // Wait for fresh A/D data
-      int64_t timeout = send_time - gps_time_ns() + BILLION * (int64_t)r_avg / rbw;
+      // Use the resolution bandwidth radiod reports; ours is 0 unless -w was given
+      int64_t const timeout = r_rbw > 0 ? send_time - gps_time_ns() + (int64_t)(BILLION * (double)r_avg / r_rbw) : 0;
       if(timeout > 0)
 	usleep(timeout/1000);
     again:;
@@ -393,10 +395,8 @@ int extract_powers(float *power,int npower,uint64_t *time,double *freq,float *rb
       if(l_count > npower)
 	return -2; // Not enough room in caller's array
       // Note these are still in FFT order
-      for(int i=0; i < l_count; i++){
-	power[i] = decode_float(cp,sizeof(float));
-	cp += sizeof(float);
-      }
+      for(int i=0; i < l_count; i++)
+	power[i] = decode_float(cp + i * sizeof(float),sizeof(float)); // cp itself is advanced past the whole field below
       break;
     case RESOLUTION_BW:
       *rbw = decode_float(cp,optlen);
