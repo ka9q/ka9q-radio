@@ -177,7 +177,7 @@ struct channel {
     bool env;            // Envelope detection in linear mode (settable)
     bool agc;            // Automatic gain control enabled (settable)
     float hangtime;      // AGC hang time, seconds (settable)
-    float recovery_rate; // AGC recovery rate, amplitude ratio/sample  (settable)
+    float recovery_rate; // AGC recovery rate, amplitude ratio/sec (settable)
     float threshold;     // AGC threshold above noise, amplitude ratio
     int hangcount;       // AGC hang timer before gain recovery starts (samples)
     float dc_alpha;      // smoothing factor for simple IIR carrier (DC) removal
