@@ -189,10 +189,10 @@ static void getentry(char const *prompt,char *response,int len){
   wrefresh(pwin);
   echo();
   timeout(-1);
-  // Manpage for wgetnstr doesn't say whether a terminating
-  // null is stashed. Hard to believe it isn't, but this is to be sure
+  // wgetnstr() takes up to n characters and then adds the terminating null,
+  // so n has to be one less than the buffer size
   memset(response,0,len);
-  int r = wgetnstr(pwin,response,len);
+  int r = wgetnstr(pwin,response,len-1);
   if(r != OK)
     memset(response,0,len); // Zero out the read buffer
   chomp(response);
