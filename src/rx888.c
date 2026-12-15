@@ -101,6 +101,8 @@ struct sdrstate {
   bool fx3_stats;               // firmware answers GETSTATS (W1EUJ/ringof 2.3+; SDDC 2.2 does not)
   bool fx3_stats_init;          // a baseline GETSTATS read has been taken since streaming began
   uint32_t last_pib_errors, last_stream_faults, last_boot_count; // at the last rate line
+  uint32_t last_dma_count;      // FX3 DMA buffer count (GETSTATS bytes 0-3) at the last rate line
+  int64_t last_dma_time;        // GPS ns of that read
 
   // RF Hardware
   float high_threshold;
@@ -170,7 +172,9 @@ static float val2gain(int g);
 static int gain2val(float gain);
 static void *proc_rx888(void *arg);
 static void *agc_rx888(void *arg);
-static int rx888_getstats(struct sdrstate *sdr,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count);
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *dma_count,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count);
+// Samples in one FX3 DMA buffer: 16 KiB of 16-bit samples (W1EUJ/ringof firmware).
+#define FX3_DMA_BUFFER_SAMPLES 8192
 static double rx888_set_tuner_frequency(struct sdrstate *sdr,double frequency);
 // Read one Si5351 register over I2C (reg# is silicon-defined → version-proof).
 static inline int si5351_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
@@ -753,11 +757,15 @@ static void *agc_rx888(void *arg){
       // to put ADC samples and dropped them; the count says THAT samples went, not how many.
       // The rate line carries the minute's PIB errors, or "n/a" when nobody counted them
       // (firmware without GETSTATS, the first minute's baseline read, or a read that failed).
+      // The FX3's DMA buffer count gives the rate the FX3 itself moved samples at, so a
+      // shortfall can be split between the FX3 (its rate is low too) and the host side
+      // (the FX3's rate is nominal and ours is not).  "n/a" as for the PIB count.
       char fx3_note[24] = "n/a";
+      char dma_note[24] = "n/a";
       if(sdr->fx3_stats){
-	uint32_t pib,faults,boot;
+	uint32_t dma,pib,faults,boot;
 	uint16_t arg;
-	if(rx888_getstats(sdr,&pib,&arg,&faults,&boot) == 0){
+	if(rx888_getstats(sdr,&dma,&pib,&arg,&faults,&boot) == 0){
 	  if(sdr->fx3_stats_init){
 	    // A firmware reset (boot count moved) or a new STARTFX3 restarts the counters from zero
 	    bool const reset = boot != sdr->last_boot_count || pib < sdr->last_pib_errors
@@ -771,7 +779,15 @@ static void *agc_rx888(void *arg){
 		      boot != sdr->last_boot_count ? " (CHANGED: firmware reset)" : "",
 		      d_pib != 0 ? "FX3 OVERFLOW: ADC samples dropped before USB" : "investigate");
 	    snprintf(fx3_note,sizeof(fx3_note),"+%" PRIu32,d_pib);
+	    if(!reset && now > sdr->last_dma_time){
+	      // Unsigned difference: right across the 32-bit wrap (~75 h at 129.6 Msps)
+	      uint32_t const d_dma = dma - sdr->last_dma_count;
+	      double const fx3_rate = (double)BILLION * d_dma * FX3_DMA_BUFFER_SAMPLES / (now - sdr->last_dma_time);
+	      snprintf(dma_note,sizeof(dma_note),"%+9.2f ppm",1e6 * (fx3_rate - frontend->samprate) / frontend->samprate);
+	    }
 	  }
+	  sdr->last_dma_count = dma;
+	  sdr->last_dma_time = now;
 	  sdr->last_pib_errors = pib;
 	  sdr->last_stream_faults = faults;
 	  sdr->last_boot_count = boot;
@@ -779,18 +795,21 @@ static void *agc_rx888(void *arg){
 	}
       }
       if(log_rate){
-	if(sdr->clock_step_logging)
+	if(sdr->clock_step_logging){
 	  // Enhanced: every minute if clock-rate-log, else >=1% error / return to nominal.
 	  // With the minute's USB transfer counts, so a shortfall can be matched to its cause.
-	  fprintf(stderr,"RX888 measured sample rate: %'.1lf Hz vs nominal %'lf Hz (%+.2f ppm); "
-		  "USB xfers ok +%lu failed +%lu short +%lu (zero-filled %'llu samples); FX3 PIB errors %s\n",
+	  // Fixed-width fields, so the minute lines stack in columns in the journal.
+	  char ok[24], failed[24], shortx[24];
+	  snprintf(ok,sizeof(ok),"+%lu",sdr->success_count - sdr->last_success_count);
+	  snprintf(failed,sizeof(failed),"+%lu",sdr->failure_count - sdr->last_failure_count);
+	  snprintf(shortx,sizeof(shortx),"+%lu",sdr->short_count - sdr->last_short_count);
+	  fprintf(stderr,"RX888 measured sample rate: %'15.1lf Hz vs nominal %'lf Hz (%+9.2f ppm); "
+		  "USB xfers ok %7s failed %5s short %5s (zero-filled %'13llu samples); FX3 PIB errors %-4s; FX3 DMA %s\n",
 		  rate,frontend->samprate,1e6*error,
-		  sdr->success_count - sdr->last_success_count,
-		  sdr->failure_count - sdr->last_failure_count,
-		  sdr->short_count - sdr->last_short_count,
+		  ok,failed,shortx,
 		  (unsigned long long)(sdr->zero_filled - sdr->last_zero_filled),
-		  fx3_note);
-	else
+		  fx3_note,dma_note);
+	} else
 	  // Stock behaviour: only on >=1% error or return to nominal.
 	  fprintf(stderr,"RX888 measured sample rate error: %'.1lf Hz vs nominal %'lf Hz\n",
 		  rate,frontend->samprate);
@@ -1284,9 +1303,9 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
     }
     // Does the firmware count FX3 overflows for us?  The FX3 drops ADC samples
     // without a USB error when its four 16 KB buffers fill (a PIB error); only GETSTATS reports it.
-    uint32_t pib,faults,boot;
+    uint32_t dma,pib,faults,boot;
     uint16_t arg;
-    sdr->fx3_stats = (rx888_getstats(sdr,&pib,&arg,&faults,&boot) == 0);
+    sdr->fx3_stats = (rx888_getstats(sdr,&dma,&pib,&arg,&faults,&boot) == 0);
     if(sdr->fx3_stats)
       fprintf(stderr,"RX888 firmware answers GETSTATS: FX3 overflow (PIB error) counts logged each minute\n");
     else
@@ -2128,12 +2147,13 @@ static double rx888_set_tuner_ref(struct sdrstate *sdr, double const reference, 
 static uint32_t le32(unsigned char const *p){
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
-static int rx888_getstats(struct sdrstate *sdr,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count){
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *dma_count,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count){
   unsigned char buf[30];
   int const ret = libusb_control_transfer(sdr->dev_handle,LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE | LIBUSB_ENDPOINT_IN,
 					  GETSTATS,0,0,buf,sizeof(buf),500);
   if(ret < 24)
     return -1;
+  *dma_count = le32(&buf[0]);
   *pib_errors = le32(&buf[5]);
   *pib_arg = (uint16_t)(buf[9] | buf[10] << 8);
   *stream_faults = le32(&buf[15]);
