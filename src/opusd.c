@@ -446,6 +446,8 @@ void *encode(void *arg){
     }
 
     sp->packets++; // Count all packets, regardless of type
+    if(channels_from_pt(pkt->rtp.type) == 0 || samprate_from_pt(pkt->rtp.type) == 0)
+      goto endloop; // Type changed to one we don't know; the encoder can't be re-created with 0 channels
     int const frame_size = pkt->len / (sizeof(int16_t) * sp->channels); // PCM sample times
     if(frame_size <= 0)
       goto endloop; // garbled packet?

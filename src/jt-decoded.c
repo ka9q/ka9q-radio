@@ -273,6 +273,8 @@ void input_loop(){
 
     sp->channels = channels_from_pt(sp->type);
     sp->samprate = samprate_from_pt(sp->type);
+    if(sp->channels == 0 || sp->samprate == 0)
+      continue; // Unknown payload type: nothing to write, and the channel count is divided by below
     int64_t const modtime = now % (int64_t)(Modetab[Mode].cycle_time * BILLION); // where we are in the cycle
 
     if(sp->fp == NULL){
