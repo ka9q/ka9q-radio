@@ -34,6 +34,7 @@
 #include "sched.h"
 #include "timing.h"
 #include "defaults.h"
+#include "drop_test.h"
 
 static uint16_t const Vendor_id = 0x04b4;
 static uint16_t const Unloaded_product_id = 0x00f3;
@@ -148,6 +149,8 @@ struct sdrstate {
   // Worse, the cached stores push out the FFT's working set, slowing it down
   // But you might experiment with this on CPUs with very large caches
   bool cached_stores;
+  char *drop_test_file;        // test hook, normally NULL: lose A/D samples on command, see drop_test.h
+  struct drop_test drop_test;
   _Atomic bool device_gone;
 };
 
@@ -283,6 +286,7 @@ static char const *Rx888_keys[] = {
   "blank",                  // ad-hoc impulse noise blanker for DG8NGN
   "cached",
   "clock-rate-log",         // Log measured sample rate every minute even when within tolerance
+  "drop-test-file",         // Test hook: lose A/D samples on command, see drop_test.h
   "clock-step-logging",     // Master enable for the RX888 sample-loss/offset-step monitor (default off)
   "clock-step-threshold",   // |RTP<->GPS offset move| (sec) over an interval to log as sample loss; default 0.004
   "description",
@@ -375,6 +379,19 @@ int rx888_setup(struct frontend * const frontend,dictionary const * const dictio
   // 0.8 ms RMS minute to minute); real slips of 5-22 ms passed under the old 50 ms default
   sdr->clock_rate_log = config_getboolean(dictionary, section, "clock-rate-log", false);
   sdr->blank = config_getint(dictionary, section, "blank", 0);
+  {
+    // Test hook: writing N to this file loses the next N A/D samples, uncounted. Never set it on
+    // a station whose data matters
+    char const * const p = config_getstring(dictionary,section,"drop-test-file",NULL);
+    if(p != NULL && strlen(p) > 0){
+      if(drop_test_init(&sdr->drop_test,sdr->reqsize * sdr->pktsize / sizeof(int16_t)) == 0)
+	sdr->drop_test_file = strdup(p);
+      if(sdr->drop_test_file != NULL)
+	fprintf(stderr,"RX888 DROP TEST ENABLED: A/D samples will be discarded on command from %s\n",p);
+      else
+	fprintf(stderr,"RX888 drop test: no memory, disabled\n");
+    }
+  }
 
   // RF Gain calibration
   // WA2ZKD measured several rx888s with very consistent results
@@ -707,6 +724,13 @@ static void *agc_rx888(void *arg){
     s = atomic_load(&sdr->state);
     if(s != RUNNING && s != STARTING)
       continue;
+    if(sdr->drop_test_file != NULL){
+      long const n = drop_test_command(sdr->drop_test_file);
+      if(n > 0)
+	atomic_store(&sdr->drop_test.request,n);
+      else if(n < 0)
+	fprintf(stderr,"RX888 drop test: bad or unremovable command in %s, ignored\n",sdr->drop_test_file);
+    }
     int64_t now = gps_time_ns();
     // ── RTP<->GPS offset-step / sample-loss monitor (every AGC_INTERVAL) ──
     // The ADC clock is GPSDO-disciplined and GPS_TIME is the host's
@@ -1124,9 +1148,17 @@ void rx_callback(struct libusb_transfer * const transfer){
   // Feed directly into FFT input buffer, accumulate energy
   uint64_t in_energy = 0; // A/D energy accumulator
   int64_t sum = 0;
-  int16_t const * const restrict samples = (int16_t *)transfer->buffer;
+  int sampcount = size / sizeof(int16_t);
+  int16_t const *samples = (int16_t *)transfer->buffer;
+  if(sdr->drop_test_file != NULL){
+    long started;
+    uint64_t const at = frontend->samples + sdr->drop_test.carried;
+    samples = drop_test_apply(&sdr->drop_test,samples,&sampcount,&started);
+    if(started)
+      fprintf(stderr,"RX888 DROP TEST: dropping %ld A/D samples at input sample %llu, GPS time %lld ns\n",
+	      started,(unsigned long long)at,(long long)gps_time_ns());
+  }
   float * const restrict wptr = frontend->in.input_write_pointer.r;
-  int const sampcount = size / sizeof(int16_t);
   float const scale = (float)sdr->scale;
   int overloads;
 #if defined(__x86_64__)
@@ -1152,6 +1184,8 @@ void rx_callback(struct libusb_transfer * const transfer){
     frontend->if_power += sdr->power_smooth * (net_power - frontend->if_power);
   }
   frontend->samples += sampcount; // Count original samples
+  if(sdr->drop_test_file != NULL)
+    drop_test_done(&sdr->drop_test,samples,sampcount);
   if(atomic_load(&sdr->state) == RUNNING) {
     if(libusb_submit_transfer(transfer) == 0)
       sdr->xfers_in_progress++;
