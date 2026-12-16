@@ -30,6 +30,7 @@
 #endif
 #include "misc.h"
 #include "sched.h"
+#include "timing.h"
 #include "filter.h"
 #include "window.h"
 #include "config_paths.h"
@@ -61,8 +62,82 @@ struct fft_job {
   float complex *output;
   size_t input_dropsize;      // byte counts to drop from cache when FFT finishes
   bool terminate; // set to tell fft thread to quit
+  uint64_t start; // stream position of first input sample, for the lateness check
 };
 #define NTHREADS_MAX 20  // More than I'll ever need
+
+// Did the FFT read its input before the front end overwrote it?
+// Nothing stops the input ring from lapping a slow FFT: the job queue has no limit and the writer never looks.
+// The FFT then transforms newer samples under an old block number. Every channel gets a full-strength but wrong
+// block, and block_drops, which only watches the output side, stays at zero.
+// Counts only; the block is still used as before.
+// One front end per process, so one set of counters, kept out of struct filter_in to leave the plugins' view of it alone.
+static struct {
+  struct filter_in *f;          // the front end's filter (nd > 1)
+  _Atomic uint64_t written;     // stream position just past the last sample handed over
+  uint64_t start;               // stream position of the next job's input; front end thread only
+  // The rest belongs to the FFT threads, under mutex
+  pthread_mutex_t mutex;
+  uint64_t total;               // blocks overwritten since start
+  unsigned run;                 // in the current episode
+  double run_lag, minute_lag;   // worst lag, seconds
+  uint64_t minute_jobs, minute_bad;
+  int64_t run_start, minute_start; // gps_time_ns
+} Late = { .mutex = PTHREAD_MUTEX_INITIALIZER };
+
+static void late_init(struct filter_in *f){
+  Late.f = NULL;
+  Late.start = 0;
+  atomic_store(&Late.written,(uint64_t)f->impulse_length - 1); // create_filter_input() starts writing here
+  Late.f = f;
+}
+static void late_wrote(struct filter_in const *f,int size){
+  if(f == Late.f)
+    atomic_fetch_add_explicit(&Late.written,size,memory_order_release);
+}
+// Call when the FFT has finished with its input
+static void late_check(struct filter_in const *f,uint64_t start){
+  if(f != Late.f)
+    return;
+  size_t const item = f->in_type == REAL ? sizeof(float) : sizeof(float complex);
+  uint64_t const ring = f->input_buffer_size / item;
+  uint64_t const written = atomic_load_explicit(&Late.written,memory_order_acquire);
+  // Samples not yet handed over may already be in the ring, so this can miss a marginal case by one transfer
+  bool const bad = written > start + ring;
+  double const lag = ((double)written - (double)(start + f->points)) / f->ilen; // in blocks
+  int64_t const now = gps_time_ns();
+  pthread_mutex_lock(&Late.mutex);
+  if(Late.minute_start == 0)
+    Late.minute_start = now;
+  Late.minute_jobs++;
+  if(lag > Late.minute_lag)
+    Late.minute_lag = lag;
+  if(bad){
+    if(Late.run++ == 0){
+      Late.run_start = now;
+      Late.run_lag = 0;
+    }
+    if(lag > Late.run_lag)
+      Late.run_lag = lag;
+    Late.total++;
+    Late.minute_bad++;
+  }
+  double const limit = (double)(ring - f->points) / f->ilen;
+  // Say it when the FFT has caught up, not while it is behind, unless that takes very long
+  if(Late.run != 0 && (!bad || now > Late.run_start + 10 * BILLION)){
+    fprintf(stderr,"FFT LATE: %u input blocks overwritten before the FFT read them, over %.2lf s from GPS time %lld ns; worst lag %.1lf blocks, limit %.1lf; total %llu\n",
+	    Late.run,(now - Late.run_start) * 1e-9,(long long)Late.run_start,Late.run_lag,limit,(unsigned long long)Late.total);
+    Late.run = 0;
+  }
+  if(!bad && now >= Late.minute_start + 60 * BILLION){
+    fprintf(stderr,"FFT margin: worst lag %.2lf of %.1lf blocks in %llu blocks; overwritten +%llu, total %llu\n",
+	    Late.minute_lag,limit,(unsigned long long)Late.minute_jobs,(unsigned long long)Late.minute_bad,(unsigned long long)Late.total);
+    Late.minute_start = now;
+    Late.minute_lag = 0;
+    Late.minute_jobs = Late.minute_bad = 0;
+  }
+  pthread_mutex_unlock(&Late.mutex);
+}
 struct fft {
   pthread_mutex_t queue_mutex; // protects job_queue
   pthread_cond_t queue_cond;   // signaled when job put on job_queue
@@ -300,6 +375,8 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     assert(master->fwd_plan != NULL);
     break;
   }
+  if(nd > 1)
+    late_init(master);
   realtime(old_prio);
   return 0;
 }
@@ -568,6 +645,7 @@ void *run_fft(void *p){
       default:
 	break;
       }
+      late_check(f,job->start);
     }
     drop_cache(job->input,job->input_dropsize);
     // Apply notches, if any
@@ -667,6 +745,10 @@ int execute_filter_input(struct filter_in * const f){
   f->samples_by_job[in] = f->sample_index;
   f->sample_index += f->ilen;
   job->terminate = false;
+  if(f == Late.f){
+    job->start = Late.start;
+    Late.start += f->ilen;
+  }
   // Set up the job and next input buffer
   // We're assuming that the time-domain pointers we're passing to the FFT are always aligned the same
   // as we increment the FFT pointer by f->ilen (L) modulo the mirror buffer size.
@@ -1191,6 +1273,7 @@ int write_cfilter(struct filter_in *f, float complex const *buffer,int const siz
   f->input_write_pointer.c += size;
   mirror_wrap((void *)&f->input_write_pointer.c, f->input_buffer, f->input_buffer_size);
   f->wcnt += size;
+  late_wrote(f,size);
   bool executed = false;
   while(f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
@@ -1213,6 +1296,7 @@ int write_rfilter(struct filter_in *f, float const *buffer,int const size){
   f->input_write_pointer.r += size;
   mirror_wrap((void *)&f->input_write_pointer.r, f->input_buffer, f->input_buffer_size);
   f->wcnt += size;
+  late_wrote(f,size);
   bool executed = false;
   while(f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
@@ -1227,6 +1311,7 @@ int put_cfilter(struct filter_in * restrict const f,float complex const s){ // C
   assert((void *)(f->input_write_pointer.c) < f->input_buffer + f->input_buffer_size);
   *f->input_write_pointer.c++ = s;
   mirror_wrap((void *)&f->input_write_pointer.c, f->input_buffer,f->input_buffer_size);
+  late_wrote(f,1);
   if(++f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
     execute_filter_input(f);
@@ -1240,6 +1325,7 @@ int put_rfilter(struct filter_in * restrict const f,float const s){
   assert((void *)(f->input_write_pointer.r) < f->input_buffer + f->input_buffer_size);
   *f->input_write_pointer.r++ = s;
   mirror_wrap((void *)&f->input_write_pointer.r, f->input_buffer,f->input_buffer_size);
+  late_wrote(f,1);
   if(++f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
     execute_filter_input(f);
