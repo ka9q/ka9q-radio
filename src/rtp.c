@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <opus/opus.h>
 #include <math.h>
+#include <pthread.h>
 #include "rtp.h"
 
 struct pt_table PT_table[128] = {
@@ -265,8 +266,11 @@ enum encoding encoding_from_pt(int const type){
   return PT_table[type].encoding;
 }
 // Dynamically create a new one if not found
-// Should lock the table when it's modified
+// The search and the allocation are done under a lock: radiod sets up its sections in
+// parallel threads, and two of them could otherwise claim the same free type for different formats
 // Use for sending only! Receivers need to build a table for each sender
+static pthread_mutex_t PT_mutex = PTHREAD_MUTEX_INITIALIZER;
+
 int pt_from_info(int samprate,int channels,enum encoding encoding){
   if(samprate <= 0 || channels <= 0 || channels > 2 || encoding == NO_ENCODING || encoding >= UNUSED_ENCODING)
     return -1;
@@ -277,10 +281,14 @@ int pt_from_info(int samprate,int channels,enum encoding encoding){
     samprate = OPUS_SAMPRATE;
   }
 
+  int result = -1;
+  pthread_mutex_lock(&PT_mutex);
   // Search table for existing entry, otherwise create new entry
   for(int type=0; type < 128; type++){
-    if(PT_table[type].samprate == samprate && PT_table[type].channels == channels && PT_table[type].encoding == encoding)
-      return type;
+    if(PT_table[type].samprate == samprate && PT_table[type].channels == channels && PT_table[type].encoding == encoding){
+      result = type;
+      goto done;
+    }
   }
   // The dynamic pool starts at 96 but sometimes I need more than are available during testing with lots of encoder/
   // sample rate/channel combinations. 77-95 is unassigned, so I'm squatting. I do avoid 100 since it's de-facto RTP Event
@@ -289,12 +297,14 @@ int pt_from_info(int samprate,int channels,enum encoding encoding){
       continue; // avoid this one, de-facto RTP Event
     if(PT_table[type].samprate == 0){
       // allocate it
-      if(add_pt(type,samprate,channels,encoding) == -1)
-	return -1;
-      return type;
+      if(add_pt(type,samprate,channels,encoding) != -1)
+	result = type;
+      goto done;
     }
   }
-  return -1;
+ done:;
+  pthread_mutex_unlock(&PT_mutex);
+  return result;
 }
 char const *encoding_string(enum encoding e){
   switch(e){
