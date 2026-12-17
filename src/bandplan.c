@@ -46,8 +46,7 @@ struct bandplan const *lookup_frequency(double f){
   if(f == Cache_freq)
     return Cache_bandplan;
 
-  double key;
-  key = lrint(f *  1.0e-6);
+  double const key = f / 1.0e6; // Divide, so that a band edge is the same double as in the table
 
   if(!Bandplan_init){
     init_bandplan();
