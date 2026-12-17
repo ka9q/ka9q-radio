@@ -158,8 +158,8 @@ int main(int argc,char *argv[]){
   setlocale(LC_ALL,""); // Accept all characters, not just the English subset of Latin
 
   Dit_length = init_morse(CW_speed,CW_pitch,CW_level,Samprate);
-  struct sockaddr sock;
-  int const fd = setup_mcast(NULL, NULL,Target, &sock,true,1,0,0,0);
+  struct sockaddr_storage sock; // big enough for an IPv6 address
+  int const fd = setup_mcast(NULL, NULL,Target, (struct sockaddr *)&sock,true,1,0,0,0);
   if(fd == -1){
     fprintf(stdout,"Can't resolve %s\n",Target);
     exit(EX_IOERR);

@@ -75,7 +75,7 @@ void *dataproc(void *arg){
   int input_fd;
   {
     char iface[1024];
-    struct sockaddr group = {0};
+    struct sockaddr_storage group = {0}; // big enough for an IPv6 address
     resolve_mcast(mcast_address_text,&group,DEFAULT_RTP_PORT,iface,sizeof(iface),0);
     input_fd = listen_mcast(Source_socket,&group,iface);
   }

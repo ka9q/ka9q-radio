@@ -195,7 +195,7 @@ int main(int argc,char *argv[]){
   // Set up input socket for multicast data stream from front end
   {
     char iface[1024];
-    struct sockaddr sock;
+    struct sockaddr_storage sock; // big enough for an IPv6 address
     resolve_mcast(PCM_mcast_address_text,&sock,DEFAULT_RTP_PORT,iface,sizeof(iface),0);
     Input_fd = listen_mcast(Source_socket,&sock,iface);
   }
