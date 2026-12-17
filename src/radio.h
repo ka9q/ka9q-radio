@@ -44,6 +44,7 @@ struct frontend {
 
   int M;            // Impulse length of input filter
   int L;            // Block length of input filter
+  int max_write;    // Most samples the driver writes at input_write_pointer before calling write_cfilter(); 0 = small
 
   // Stuff maintained by our upstream source and filled in by the status daemon
   char description[128];  // free-form text, must be unique per radiod instance

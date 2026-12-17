@@ -618,7 +618,13 @@ static int setup_hardware(char const *sname){
 	  nd,
 	  N_worker_threads,
 	  N_internal_threads);
-  create_filter_input(&Frontend.in,Frontend.L,Frontend.M, Frontend.isreal ? REAL : COMPLEX, nd);
+  // Make room in the input ring for the driver's largest single write, e.g., a whole USB transfer
+  // Otherwise write_cfilter() refuses every write, or the driver writes past the end of the mirror
+  create_filter_input_ring(&Frontend.in,Frontend.L,Frontend.M, Frontend.isreal ? REAL : COMPLEX, nd, Frontend.max_write);
+  if(Frontend.max_write > 0)
+    fprintf(stderr,"Input ring %'zu samples: %d FFT blocks of N plus a driver write of %'d samples\n",
+	    Frontend.in.input_buffer_size / (Frontend.isreal ? sizeof(float) : sizeof(float complex)),
+	    nd, Frontend.max_write);
   if(N_worker_threads == 0)
     Frontend.in.perform_inline = true;
   // Create list of frequency spurs in filter input (experimental)
