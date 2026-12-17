@@ -1077,6 +1077,9 @@ static int close_chan(chan_t * const chan){
   }
   FREE(chan->spectrum.bin_data);
   delete_filter_output(&chan->filter.out);
+  // The second filter (CW, ISB) too; the slot is overwritten when it's reused
+  delete_filter_output(&chan->filter2.out);
+  delete_filter_input(&chan->filter2.in);
   if(chan->opus.encoder != NULL){
     opus_encoder_destroy(chan->opus.encoder);
     chan->opus.encoder = NULL;
