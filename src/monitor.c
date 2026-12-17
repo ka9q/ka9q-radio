@@ -467,10 +467,9 @@ void vote(sess_t *sp){
   for(int i=0; i < HSIZE;i++){
     if(sp->snr <= Hysteresis_table[i].snr)
       continue;
-    if(sp->snr > best->snr + Hysteresis_table[i].hysteresis){
+    if(sp->snr > best->snr + Hysteresis_table[i].hysteresis)
       atomic_store_explicit(&Best_session,sp,memory_order_release); // we won
-      break;
-    }
+    break; // only the first row we're above applies; the last ones have no hysteresis
   }
   pthread_mutex_unlock(&Sess_mutex);
 }
