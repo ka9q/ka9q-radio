@@ -26,7 +26,7 @@ void dump_metadata(FILE *fp,uint8_t const * const buffer,size_t length,bool newl
 
     if(cp >= buffer + length)
       break; // no length byte
-    int optlen = *cp++;
+    unsigned int optlen = *cp++;
     if(optlen & 0x80){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
@@ -475,7 +475,7 @@ void dump_metadata(FILE *fp,uint8_t const * const buffer,size_t length,bool newl
       fprintf(fp,"lifetime %u frames",decode_int(cp,optlen));
       break;
     default:
-      fprintf(fp,"unknown type %d length %d",type,optlen);
+      fprintf(fp,"unknown type %d length %u",type,optlen);
       break;
     }
     cp += optlen;
