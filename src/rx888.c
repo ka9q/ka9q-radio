@@ -49,6 +49,8 @@ static int const AGC_INTERVAL = 1;           // Seconds between runs of AGC loop
 static float const START_GAIN = 10.0;         // Initial VGA gain, dB
 static float const PTC  = 0.1; // 100 ms time constant for computing Power_smooth
 static float const DEFAULT_GAINCAL = +1.4;
+static float const MAX_ATTEN = 31.5;          // PE4312 goes from 0 dB to 31.5 dB
+static float const MIN_VGA_GAIN = 1.5;        // Try to keep the VGA gain above this to avoid impairing IP3
 
 // Reference frequency for Si5351 clock generator
 static double const DEFAULT_REFERENCE = 27e6;
@@ -146,7 +148,7 @@ static void load_rx888s(char const *firmware);
 static void rx_callback(struct libusb_transfer *transfer);
 static int rx888_usb_init(struct sdrstate *sdr,const char *firmware,unsigned int queuedepth,unsigned int reqsize);
 static void rx888_set_dither_and_randomizer(struct sdrstate *sdr,bool dither,bool randomizer);
-static void rx888_set_att(struct sdrstate *sdr,float att,bool vhf);
+static void rx888_set_att(struct sdrstate *sdr,float gain,bool vhf);
 static void rx888_set_gain(struct sdrstate *sdr,float gain,bool vhf);
 static int rx888_apply_vhf_manual_gains(struct sdrstate *sdr,float rf,float if_gain);
 static int rx888_apply_vhf_bandwidth(struct sdrstate *sdr,const r828d_bw_profile *profile);
@@ -193,7 +195,7 @@ static inline int r828_status(struct sdrstate *sdr){
     R828D_status[i] = bitrev(buf[i]);
   return r;
 }
-static inline int r828_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
+static __attribute__((unused)) inline int r828_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
   // Device reads LSB first, but writes MSB first (!)
   reg &= 31;
   int r = control_recv(sdr->dev_handle, I2CRFX3, R828D_ADDR, reg, val, sizeof *val);
@@ -205,11 +207,9 @@ static inline int r828_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
   R828D_shadow[reg] = *val;
   return r;
 }
-#if 0
-static inline int r828_write(struct sdrstate *sdr, uint8_t reg, uint8_t *arg, int len){
+static __attribute__((unused)) inline int r828_write(struct sdrstate *sdr, uint8_t reg, uint8_t *arg, int len){
   return control_send(sdr->dev_handle, I2CWFX3, R828D_ADDR, reg, arg, len);
 }
-#endif
 
 static inline int r828_write_byte(struct sdrstate *sdr, uint8_t reg, uint8_t arg){
   reg &= 31;
@@ -402,6 +402,7 @@ int rx888_setup(struct frontend * const frontend,dictionary const * const dictio
     frontend->rf_agc = false;
   }
   rx888_set_gain(sdr,gain,false);
+  sdr->scale=scale_AD(frontend);
 
   double reference = DEFAULT_REFERENCE;
   {
@@ -602,7 +603,8 @@ float rx888_gain(struct frontend * const frontend, float gain){
   if(frontend->rf_agc)
     fprintf(stderr,"manual gain setting, turning off AGC\n");
   frontend->rf_agc = false;
-  rx888_set_gain(sdr,gain,sdr->undersample == 1 && frontend->frequency != 0);
+  rx888_set_gain(sdr, gain, sdr->undersample == 1 && frontend->frequency != 0);
+  sdr->scale=scale_AD(frontend);
   return frontend->rf_gain;
 }
 
@@ -612,7 +614,8 @@ float rx888_atten(struct frontend * const frontend, float atten){
   if(frontend->rf_agc)
     fprintf(stderr,"manual atten setting, turning off AGC\n");
   frontend->rf_agc = false;
-  rx888_set_att(sdr,atten,sdr->undersample == 1 && frontend->frequency != 0);
+  rx888_set_att(sdr, atten, sdr->undersample == 1 && frontend->frequency != 0);
+  sdr->scale=scale_AD(frontend);
   return frontend->rf_atten;
 }
 
@@ -761,15 +764,39 @@ static void *agc_rx888(void *arg){
     }
     if(frontend->rf_agc && (new_dBFS > sdr->high_threshold || new_dBFS < sdr->low_threshold)){
       float const target_level = (sdr->high_threshold + sdr->low_threshold)/2;
-      float new_gain = frontend->rf_gain - (new_dBFS - target_level);
+      float const old_net_gain = frontend->rf_gain - frontend->rf_atten;
+      float new_gain = old_net_gain - (new_dBFS - target_level);
+      float new_atten = 0;
       if(new_gain > 34)
 	new_gain = 34;
-      if(gain2val(new_gain) != gain2val(frontend->rf_gain)){ // only if it'll actually change
+      if(new_gain < MIN_VGA_GAIN){
+	// Set a lower limit on VGA gain since low gains worsen intermod performance
+	// Further reduce overall gain with the attenuator instead
+	// But continue to reduce VGA gain if we exhaust the attenuator's range (would this happen before we smoke the unit?)
+	new_atten = MIN_VGA_GAIN - new_gain;
+	new_atten = lrintf(2.0f * new_atten) / 2.0f; // Round to nearest 0.5 dB step
+	if(new_atten > MAX_ATTEN)
+	  new_atten = MAX_ATTEN; // Assume a multiple of 0.5 dB
+	new_gain += new_atten;
+      }
+      // See if this will actually change anything
+      // The round trip through val2gain(gain2val(x)) can flip sign if it's close to 0
+      if(val2gain(gain2val(new_gain)) != frontend->rf_gain || new_atten != frontend->rf_atten){ // only if it'll actually change
 	if(Verbose)
-	  fprintf(stderr,"Front end gain change from %.1f dB to %.1f dB\n",frontend->rf_gain,new_gain);
-	rx888_set_gain(sdr,new_gain,false);
+	  fprintf(stderr,"Front end gain change from %.1f dB to %.1f dB, atten change from %.1f to %.1f dB\n",
+		  frontend->rf_gain,new_gain,frontend->rf_atten,new_atten);
+	// First do whichever step reduces the gain, to avoid a gain spike
+	if(new_atten > frontend->rf_atten){
+	  rx888_set_att(sdr,new_atten, false);
+	  rx888_set_gain(sdr,new_gain,false);
+	} else {
+	  rx888_set_gain(sdr,new_gain,false);
+	  rx888_set_att(sdr,new_atten, false);
+	}
+	sdr->scale=scale_AD(frontend);
 	// Change averaged value to speed convergence
-	frontend->if_power *= dB2power(target_level - new_dBFS);
+	float const applied_net_gain = frontend->rf_gain - frontend->rf_atten;
+	frontend->if_power *= dB2power(applied_net_gain - old_net_gain);
 	// Unlatch high water mark
 	frontend->if_power_max = 0;
       }
@@ -1379,10 +1406,9 @@ static void rx888_set_att(struct sdrstate *sdr,float att,bool vhf){
   struct frontend *frontend = sdr->frontend;
   assert(frontend != NULL);
   if(!vhf){
-    frontend->rf_atten=att;
-    sdr->scale=scale_AD(frontend);
-    int const arg=(int)(att*2);
-    argument_send(sdr->dev_handle,DAT31_ATT,arg);
+    int code = lrint(att * 2.0f);
+    frontend->rf_atten = (float)code / 2.0f;
+    argument_send(sdr->dev_handle,DAT31_ATT,code);
   } else {
     int const idx=rx888_vhf_nearest_rf(isfinite(att)?49.6f-att:37.2f);
     if(r828_write_byte_mask(sdr,0x05,0x10,0x10)!=0 ||
@@ -1393,18 +1419,17 @@ static void rx888_set_att(struct sdrstate *sdr,float att,bool vhf){
       return;
     }
     frontend->rf_atten=49.6f-rx888_vhf_rf_db[idx];
-    sdr->scale=scale_AD(frontend);
   }
 }
 
-static void rx888_set_gain(struct sdrstate *sdr,float gain,bool vhf){
+static void rx888_set_gain(struct sdrstate *sdr, float gain, bool vhf){
   assert(sdr != NULL);
   struct frontend *frontend = sdr->frontend;
   assert(frontend != NULL);
   if(!vhf){
-    int const arg=gain2val(gain);
-    argument_send(sdr->dev_handle,AD8340_VGA,arg);
-    frontend->rf_gain=val2gain(arg);
+    int code = gain2val(gain);
+    argument_send(sdr->dev_handle,AD8340_VGA,code);
+    frontend->rf_gain=val2gain(code);
   } else {
     int const idx=rx888_vhf_nearest_if(gain);
     /* Mask 0x1f clears R0C[4] VGA_MODE as well as setting code[3:0]. */
@@ -1414,7 +1439,6 @@ static void rx888_set_gain(struct sdrstate *sdr,float gain,bool vhf){
     }
     frontend->rf_gain=rx888_vhf_if_db[idx];
   }
-  sdr->scale=scale_AD(frontend);
 }
 
 static void rx888_set_hf_mode(struct sdrstate *sdr){
@@ -1819,7 +1843,7 @@ static int gain2val(float gain){
   gain = gain > 34 ? 34 : gain;
   int g = lrint(dB2voltage(gain) / (VERNIER * (1 + (PREGAIN - 1)* highgain)));
 
-  g = g > 127 ? 127 : g < 0 ? 0 : g;
+  g = g > 127 ? 127 : g <= 0 ? 1 : g;
   return g | (highgain << 7);
 }
 double rx888_tune(struct frontend *frontend,double freq){
