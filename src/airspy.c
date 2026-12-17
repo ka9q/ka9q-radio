@@ -58,7 +58,6 @@ struct sdrstate {
   float low_threshold;
   float scale;         // Scale samples for #bits and front end gain
 
-  pthread_t cmd_thread;
   pthread_t monitor_thread;
   _Atomic enum state state;
 };
