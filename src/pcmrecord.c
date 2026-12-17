@@ -173,7 +173,7 @@ struct session {
   uint64_t current_segment_samples; // total samples in this segment without skips in timestamp
   uint64_t samples_written;
   uint64_t total_file_samples;
-  uint64_t samples_remaining;   // Samples remaining before file is closed; 0 means indefinite
+  int64_t samples_remaining;    // Samples remaining before file is closed; goes negative when a whole Opus packet passes the limit
   int64_t file_time;
   bool complete;
 };
@@ -989,7 +989,7 @@ static int send_opus_queue(struct session * const sp,bool const flush){
     if(jump > 0){
       // Timestamp jumped since last frame
       // Catch up by emitting silence padding
-      if((uint64_t)jump > sp->samples_remaining)
+      if(jump > sp->samples_remaining)
 	jump = (int32_t)sp->samples_remaining; // can't overflow in conversion
 
       if(Verbose > 2 || (Verbose > 1  && flush))
@@ -1099,7 +1099,7 @@ static int send_wav_queue(struct session * const sp,bool flush){
     if(jump > 0){
       // Timestamp jumped since last frame
       // Catch up by emitting silence padding
-      if((uint64_t)jump > sp->samples_remaining) // confirmed positive
+      if(jump > sp->samples_remaining)
 	jump = (int32_t)sp->samples_remaining; // Can't overflow
       assert(jump > 0); // already checked sp->samples_remaining above
       if(Verbose > 2 || (Verbose > 1  && flush))
@@ -1125,7 +1125,7 @@ static int send_wav_queue(struct session * const sp,bool flush){
     // end of timestamp jump catch-up, send actual packets on queue
     size_t const avail_frames = qp->size / framesize;  // One PCM frame per sample time
     size_t frames = avail_frames;
-    if(frames > sp->samples_remaining)
+    if((int64_t)frames > sp->samples_remaining) // confirmed positive
       frames = sp->samples_remaining;
 
     if(frames <= 0)
@@ -1310,7 +1310,8 @@ static int session_file_init(struct session *sp,struct sockaddr const *sender,in
       }
       intmax_t const offset = llrint((double)sp->samprate * skip_ns * 1e-9); // Samples to skip
       sp->samples_remaining = llrint(Max_length * sp->samprate) - offset;
-    }
+    } else
+      sp->samples_remaining = llrint(Max_length * sp->samprate);
   }
   char filename[PATH_MAX] = {0}; // file pathname except for suffix. Must clear so strlen(filename) will always work
 
