@@ -841,6 +841,13 @@ static void *process_section(void *arg){
       } else if(chan->state == CHANNEL_STARTING)
 	break; // Got one
       pthread_mutex_unlock(&chan->status.lock); // Already exists, let it go and try another
+      chan = NULL;
+    }
+    if(chan == NULL){
+      // Every ssrc we tried belongs to a running channel; leave them alone
+      fprintf(stderr,"[%s] %'.3lf Hz: ssrcs %u-%u all in use, channel not created\n",
+	      sname,freq_table[i].f,ssrc - max_collisions,ssrc - 1);
+      continue;
     }
     // Set channel-specific fields
     assert(chan != NULL);
