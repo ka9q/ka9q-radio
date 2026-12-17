@@ -60,7 +60,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;   // Sender's IP address and source port
+  struct sockaddr_storage sender;   // Sender's IP address and source port
 
   char filename[PATH_MAX];
   struct wav header;
@@ -101,7 +101,7 @@ enum {
   FT4,
 } Mode;
 
-struct sockaddr Sender;
+struct sockaddr_storage Sender;
 int Input_fd;
 struct session *Sessions;
 char const *Source;
@@ -222,7 +222,7 @@ void input_loop(){
   while(true){
     uint8_t buffer[PKTSIZE];
     socklen_t socksize = sizeof(Sender);
-    ssize_t size = recvfrom(Input_fd,buffer,sizeof(buffer),0,&Sender,&socksize);
+    ssize_t size = recvfrom(Input_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&Sender,&socksize);
     // stash time now in case we are slowed by the code below
     int64_t const now = utc_time_ns();
 

@@ -90,7 +90,7 @@ struct session {
   struct session *next;
   int type;                 // input RTP type (10,11)
 
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   char const *source;
 
   struct rtp_state rtp_state_in; // RTP input state
@@ -124,8 +124,8 @@ struct session {
 };
 
 static void closedown(int);
-static struct session *lookup_session(const struct sockaddr *,uint32_t);
-static struct session *create_session(struct sockaddr const *r,uint32_t,uint16_t,uint32_t);
+static struct session *lookup_session(struct sockaddr_storage const *,uint32_t);
+static struct session *create_session(struct sockaddr_storage const *,uint32_t,uint16_t,uint32_t);
 static int close_session(struct session *);
 static float process_pl(struct session *sp,float complex samp);
 #if 0
@@ -224,10 +224,10 @@ int main(int argc,char * const argv[]){
       if(input_fd[fd_index] == -1 || !FD_ISSET(input_fd[fd_index],&fdset)) continue;
 
       // Receive PCM in RTP/UDP/IP
-      struct sockaddr sender;
+      struct sockaddr_storage sender;
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      ssize_t size = recvfrom(input_fd[fd_index],buffer,sizeof(buffer),0,&sender,&socksize);
+      ssize_t size = recvfrom(input_fd[fd_index],buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(size == -1){
 	if(errno != EINTR){ // Happens routinely
 	  perror("recvfrom");
@@ -326,7 +326,7 @@ int main(int argc,char * const argv[]){
   }
 }
 
-static struct session *lookup_session(const struct sockaddr *sender,const uint32_t ssrc){
+static struct session *lookup_session(struct sockaddr_storage const *sender,const uint32_t ssrc){
   struct session *sp;
   for(sp = Sessions; sp != NULL; sp = sp->next){
     if(sp->rtp_state_in.ssrc == ssrc && address_match(&sp->sender,sender)){
@@ -347,7 +347,7 @@ static struct session *lookup_session(const struct sockaddr *sender,const uint32
   return NULL;
 }
 // Create a new session, partly initialize
-static struct session *create_session(struct sockaddr const *sender,uint32_t ssrc,uint16_t seq,uint32_t timestamp){
+static struct session *create_session(struct sockaddr_storage const *sender,uint32_t ssrc,uint16_t seq,uint32_t timestamp){
   struct session *sp;
 
   if((sp = calloc(1,sizeof(*sp))) == NULL)
@@ -355,7 +355,7 @@ static struct session *create_session(struct sockaddr const *sender,uint32_t ssr
 
   // Initialize entry
   sp->source = formatsock(sender,false);
-  memcpy(&sp->sender,sender,sizeof(struct sockaddr));
+  memcpy(&sp->sender,sender,sizeof(sp->sender));
   sp->rtp_state_in.ssrc = ssrc;
   sp->rtp_state_in.seq = seq;
   sp->rtp_state_in.timestamp = timestamp;

@@ -305,9 +305,9 @@ int main(int argc,char * const argv[]){
       pkt->data = NULL;
       pkt->len = 0;
 
-      struct sockaddr sender;
+      struct sockaddr_storage sender;
       socklen_t socksize = sizeof(sender);
-      int size = recvfrom(Input_fd,&pkt->content,sizeof pkt->content,0,&sender,&socksize);
+      int size = recvfrom(Input_fd,&pkt->content,sizeof pkt->content,0,(struct sockaddr *)&sender,&socksize);
 
       if(size == -1){
 	if(errno != EINTR){ // Happens routinely, e.g., when window resized
@@ -346,7 +346,7 @@ int main(int argc,char * const argv[]){
 	assert(sp != NULL);
 	// Initialize
 	sp->source = formatsock(&sender,false);
-	memcpy(&sp->sender,&sender,sizeof(struct sockaddr));
+	memcpy(&sp->sender,&sender,sizeof(sp->sender));
 	sp->rtp_state_out.ssrc = sp->rtp_state_in.ssrc = pkt->rtp.ssrc;
 	sp->rtp_state_in.seq = pkt->rtp.seq; // Can cause a spurious drop indication if # pcm pkts != # opus pkts
 	sp->rtp_state_in.timestamp = pkt->rtp.timestamp;
