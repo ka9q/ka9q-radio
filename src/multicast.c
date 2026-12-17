@@ -644,7 +644,7 @@ int join_group(int fd, struct sockaddr const * const source, struct sockaddr con
     {
       level = IPPROTO_IP;
       memcpy(&req.gr_group,group,sizeof(struct sockaddr_in));
-#ifdef __APPLE__
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
       // BSD sockaddrs carry their length and MCAST_JOIN_GROUP rejects a zero one.
       // Addresses we build ourselves (a literal, or hashed from a name) don't have it set
       ((struct sockaddr_in *)&req.gr_group)->sin_len = sizeof(struct sockaddr_in);
@@ -655,7 +655,7 @@ int join_group(int fd, struct sockaddr const * const source, struct sockaddr con
     {
       level = IPPROTO_IPV6;
       memcpy(&req.gr_group,group,sizeof(struct sockaddr_in6));
-#ifdef __APPLE__
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
       ((struct sockaddr_in6 *)&req.gr_group)->sin6_len = sizeof(struct sockaddr_in6);
 #endif
     }
@@ -789,7 +789,7 @@ static int ssm_join_group(int const fd, struct sockaddr const *source, struct so
     };
     memcpy(&gsreq.gsr_source, source, sizeof(struct sockaddr_in6));
     memcpy(&gsreq.gsr_group, group,  sizeof(struct sockaddr_in6));
-#ifdef __APPLE__
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
     ((struct sockaddr_in6 *)&gsreq.gsr_source)->sin6_len = sizeof(struct sockaddr_in6);
     ((struct sockaddr_in6 *)&gsreq.gsr_group)->sin6_len = sizeof(struct sockaddr_in6);
 #endif
