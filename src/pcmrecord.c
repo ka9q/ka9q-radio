@@ -217,6 +217,7 @@ static void cleanup(void);
 static int session_file_init(struct session *sp,struct sockaddr const *sender,int64_t timestamp);
 static int close_session(struct session **spp);
 static int close_file(struct session *sp,char const *reason);
+static uint8_t *put32_le(uint8_t *out,uint32_t x);
 static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string);
 static int start_ogg_opus_stream(struct session *sp);
 static int emit_ogg_opus_tags(struct session *sp);
@@ -1671,9 +1672,7 @@ static int emit_ogg_opus_tags(struct session *sp){
   uint8_t opusTags[2048] = { "OpusTags" }; // Variable length, not easily represented as a structure
   uint8_t *wp = opusTags + 8;
   wp = encodeTagString(wp,sizeof(opusTags) - (wp - opusTags),"KA9Q-radio"); // Vendor - don't bother computing actual remaining sp
-  int32_t *np = (int32_t *)wp;
-  *np++ = 8; // Number of tags follows
-  wp = (uint8_t *)np;
+  wp = put32_le(wp,8); // Number of tags follows
   {
     char temp[256];
     snprintf(temp,sizeof(temp),"ENCODER=KA9Q radiod - %s",opus_get_version_string());
@@ -1778,6 +1777,16 @@ static int end_ogg_opus_stream(struct session *sp){
 }
 
 
+// Store a 32-bit integer in 4 bytes, little endian, at any alignment
+// Return pointer to first unused byte in output
+static uint8_t *put32_le(uint8_t *out,uint32_t x){
+  *out++ = (uint8_t)x;
+  *out++ = (uint8_t)(x >> 8);
+  *out++ = (uint8_t)(x >> 16);
+  *out++ = (uint8_t)(x >> 24);
+  return out;
+}
+
 // Encode a string as {length,string}, with length in 4 bytes, little endian, string without terminating null
 // Return pointer to first unused byte in output
 // Used in writing Ogg tags
@@ -1785,13 +1794,11 @@ static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string){
   if(out == NULL || string == NULL || size <= sizeof(uint32_t))
     return out;
 
-  size_t const len = strlen(string);
-  uint32_t * const wp = (uint32_t *)out;
-  *wp = (uint32_t)len;
-  uint8_t *sp = out + sizeof(uint32_t);
   size -= sizeof(uint32_t);
-  memcpy(sp,string,min(len,size));
-  sp += min(len,size);
+  size_t const len = min(strlen(string),size); // the length written is the length copied
+  uint8_t *sp = put32_le(out,(uint32_t)len);
+  memcpy(sp,string,len);
+  sp += len;
   return sp;
 }
 // Write WAV header at start of file
