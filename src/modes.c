@@ -246,7 +246,13 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     }
   }
   assert(chan->output.samprate > 0); // should have been set at least by default
-  chan->output.channels = config_getint(table,sname,"channels",chan->output.channels);
+  {
+    int const channels = config_getint(table,sname,"channels",chan->output.channels);
+    if(channels == 1 || channels == 2)
+      chan->output.channels = channels;
+    else if(channels != chan->output.channels)
+      fprintf(stderr,"[%s] channels = %d ignored, must be 1 or 2\n",sname,channels);
+  }
   if(config_getboolean(table,sname,"mono",false))
     chan->output.channels = 1;
   if(config_getboolean(table,sname,"stereo",false))

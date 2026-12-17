@@ -40,9 +40,9 @@ static int max_frames(chan_t *chan);
 // Send PCM output on stream; # of channels implicit in chan->output.channels
 int send_output(chan_t * restrict const chan, float const * restrict buffer, int frames, bool const mute){
   assert(chan != NULL);
-  int const max_frames_per_pkt = max_frames(chan); // depends on coding
   if(chan == NULL || chan->output.channels == 0 || chan->output.samprate == 0)
     return 0;
+  int const max_frames_per_pkt = max_frames(chan); // depends on coding; divides by the channel count
 
   if(mute){
     // Still increment timestamp
