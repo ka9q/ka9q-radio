@@ -167,10 +167,10 @@ static inline float complex cisf(float x){
 static inline float complex cispif(float x){
   return csincospif(x);
 }
-static inline double cis(double x){
+static inline double complex cis(double x){
   return csincos(x);
 }
-static inline double cispi(double x){
+static inline double complex cispi(double x){
   return csincospi(x);
 }
 
