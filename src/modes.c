@@ -229,8 +229,10 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
   char const * demod_name = config_getstring(table,sname,"demod",NULL);
   if(demod_name){
     int const x = demod_type_from_name(demod_name);
-    if(chan->demod_type >= 0)
+    if(x >= 0)
       chan->demod_type = x;
+    else
+      fprintf(stderr,"[%s] demod = %s unknown, ignored\n",sname,demod_name);
     snprintf(chan->name, sizeof chan->name, "%s %u", demod_name, chan->output.rtp.ssrc);
   }
   chan->use_dns = config_getboolean(table, sname, "dns", chan->use_dns);

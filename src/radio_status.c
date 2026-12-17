@@ -577,18 +577,18 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case MAXDELAY:
       {
-	int const i = abs(decode_int(cp,optlen));
-	if(i > 12)
+	int const i = decode_int(cp,optlen);
+	if(i < -12 || i > 12)
 	  break;
-	chan->output.maxdelay = i;
+	chan->output.maxdelay = abs(i);
       }
       break;
     case FILTER2:
       {
-	int const i = abs(decode_int(cp,optlen));
-	if(i > 10)
+	int const i = decode_int(cp,optlen);
+	if(i < -10 || i > 10)
 	  break;
-	chan->filter2.blocking = i;
+	chan->filter2.blocking = abs(i);
       }
       break;
     case OUTPUT_DATA_DEST_SOCKET:
