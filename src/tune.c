@@ -326,12 +326,13 @@ int main(int argc,char *argv[]){
 
       if(Encoding == OPUS_VOIP){
 	// Special case: ordinary opus + OPUS_APPLICATION_VOIP option
+	// Leave Encoding alone, we may have to send this again
 	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_VOIP);
-	Encoding = OPUS;
+	encode_int(&bp,OUTPUT_ENCODING,OPUS);
       } else if(Encoding == OPUS){
 	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_AUDIO);
-      }
-      if(Encoding != NO_ENCODING)
+	encode_int(&bp,OUTPUT_ENCODING,OPUS);
+      } else if(Encoding != NO_ENCODING)
 	encode_int(&bp,OUTPUT_ENCODING,Encoding);
 
       if(RFgain != INFINITY)
