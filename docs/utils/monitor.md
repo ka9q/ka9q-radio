@@ -18,6 +18,10 @@ A session does not appear in the list until it's active (audio is decoded).
 
 ### CLI Options
 
+**-D, --no-description**
+
+> start with stream descriptions hidden. Where the repeater database has no entry for a stream, `monitor` otherwise shows the description from the stream's status, such as a front end's description or a digital voice decoder's talkgroup and talker. The `D` key toggles it while running.
+
 **-I, --input**
 
 > multicast IP to monitor. Can be specified multiple.times to monitor multiple sources.
@@ -107,6 +111,7 @@ A session does not appear in the list until it's active (audio is decoded).
 | N                       | turn on PL notch, all sessions |
 | A                       | toggle, start all future sessions muted |
 | C                       | toggle, constant playout delay |
+| D                       | toggle, stream descriptions where the database has none |
 | s                       | sort sessions by most recently active |
 | S                       | autosort sessions by most recently active |
 | t                       | sort sessions by most active |

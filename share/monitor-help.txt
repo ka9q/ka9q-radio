@@ -15,6 +15,7 @@ n turn on PL notch
 N turn on PL notch, all sessions
 A toggle start all sessions muted
 C toggle constant playout delay
+D toggle stream descriptions where the database has none
 s sort sessions by most recently active
 T autosort sessions by most active
 t sort sessions by most active

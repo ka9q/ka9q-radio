@@ -71,6 +71,7 @@ bool Quiet_mode = false;            // Toggle screen activity after starting
 float Playout = 0.1; // default 100 ms
 bool Constant_delay = false;
 bool Start_muted = false;
+bool Show_description = true; // Show a stream's own description when the database has none
 bool Auto_position = true;  // first will be in the center
 float Gain = 0; // unity gain by default
 bool Notch = false;
@@ -113,9 +114,10 @@ uint64_t Wait_timeout;
 uint64_t Waits;
 uint64_t Gap_waits;
 
-static char Optstring[] = "CI:P:LR:Sb:c:f:g:o:p:qr:su:vnV";
+static char Optstring[] = "CDI:P:LR:Sb:c:f:g:o:p:qr:su:vnV";
 static struct  option Options[] = {
    {"center", no_argument, NULL, 'C'},
+   {"no-description", no_argument, NULL, 'D'},
    {"input", required_argument, NULL, 'I'},
    {"list-audio", no_argument, NULL, 'L'},
    {"device", required_argument, NULL, 'R'},
@@ -207,6 +209,7 @@ int main(int argc,char * const argv[]){
     Playout = config_getfloat(Configtable,Audio,"playout",Playout) / 1000.; // convert ms to sec
     Repeater_tail = config_getfloat(Configtable,Repeater,"tail",Repeater_tail);
     Verbose = config_getboolean(Configtable,Display,"verbose",Verbose);
+    Show_description = config_getboolean(Configtable,Display,"description",Show_description);
     char const *txon = config_getstring(Configtable,Radio,"txon",NULL);
     char const *txoff = config_getstring(Configtable,Radio,"txoff",NULL);
     if(txon)
@@ -260,6 +263,9 @@ int main(int argc,char * const argv[]){
       break;
     case 'v':
       Verbose = true;
+      break;
+    case 'D':
+      Show_description = false;
       break;
     case 'I':
       if(Nfds == MAX_MCAST){
@@ -555,9 +561,11 @@ void *statproc(void *arg){
       if(id->state && strlen(id->state) > 0)
 	strlcat(sp->id, id->state, sizeof sp->id);
       sp->distance = id->sort == SORT_INPUT ? 0 : id->distance;
+      sp->id_described = false;
     } else if(sp->callsign[0] == '\0' && sp->frontend.description[0] != '\0'){
       // Never found in the database: show what the stream says of itself
       strlcpy(sp->id, sp->frontend.description, sizeof sp->id);
+      sp->id_described = true;
     }
     // Update SNR calculation (not sent explicitly)
     float const noise_bandwidth = fabsf(sp->chan.filter.max_IF - sp->chan.filter.min_IF);

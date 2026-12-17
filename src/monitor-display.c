@@ -514,17 +514,17 @@ static void update_monitor_display(void){
     int session = First_session;
     int i = 0;
     bool enable = false;
-    bool database = false; // some row is from the database (it has a callsign)
+    bool database = false; // some row shown is from the database
 
     i++; // heading, written below
     for(;i < LINES && session < NSESSIONS; i++,session++){
       sess_t const *sp = Sess_ptr[session];
       if(!inuse(sp)) break;
 
-      if(strlen(sp->id) > 0){
+      if(strlen(sp->id) > 0 && (Show_description || !sp->id_described)){
 	snprintf(scratch[i],COLS,"%s",sp->id);
 	enable = true;
-	if(strlen(sp->callsign) > 0)
+	if(!sp->id_described)
 	  database = true;
       }
     }
@@ -1039,6 +1039,9 @@ static void process_keyboard(void){
     break;
   case 'C':
     Constant_delay = !Constant_delay;
+    break;
+  case 'D': // Show streams' own descriptions where the database has nothing
+    Show_description = !Show_description;
     break;
   case 'A': // Start all new sessions muted
     Start_muted = !Start_muted;
