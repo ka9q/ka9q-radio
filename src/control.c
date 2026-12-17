@@ -1397,7 +1397,7 @@ static bool for_us(uint8_t const *buffer,size_t length,uint32_t ssrc){
 
     if(cp >= buffer + length)
       break; // no length byte
-    int optlen = *cp++;
+    unsigned int optlen = *cp++;
     if(optlen & 0x80){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
