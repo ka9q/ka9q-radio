@@ -1395,8 +1395,8 @@ int set_channel_filter(chan_t * const chan){
   float lower = max(chan->filter.min_IF, -limit);
   float upper = min(chan->filter.max_IF, limit);
   assert(lower < upper); // already been checked and optionally swapped a few times
-  static bool warned;
-  if(!warned && limit < nyquist && (chan->filter.min_IF < -limit || chan->filter.max_IF > limit)){
+  static _Thread_local bool warned;
+  if(Verbose > 0 && !warned && limit < nyquist && (chan->filter.min_IF < -limit || chan->filter.max_IF > limit)){
     warned = true;
     fprintf(stderr,"%s filter IF=[%'.0f,%'.0f] too wide for samprate %'d with kaiser beta %.1f, limited to [%'.0f,%'.0f] (reported once)\n",
 	    chan->name, chan->filter.min_IF, chan->filter.max_IF,
