@@ -60,6 +60,7 @@ struct sdrstate {
 
   pthread_t monitor_thread;
   _Atomic enum state state;
+  _Atomic uint64_t callbacks; // Sample callbacks so far, watched by airspy_monitor()
 };
 
 // Taken from Airspy library driver source
@@ -360,17 +361,33 @@ static void *airspy_monitor(void *p){
   stick_core();
 
   int ret = airspy_start_rx(sdr->device,rx_callback,sdr);
-  (void)ret;
-  assert(ret == AIRSPY_SUCCESS);
+  if(ret != AIRSPY_SUCCESS){
+    fprintf(stderr,"airspy %llx: starting the stream failed: %s, exiting radiod\n",(long long unsigned)sdr->SN,airspy_error_name(ret));
+    exit(EX_NOINPUT);
+  }
   // Periodically poll status to ensure device hasn't reset
+  // When the device goes away, exit and let systemd or udev start radiod again
+  // Don't call airspy_stop_rx() or airspy_close() first: once libairspy has stopped the stream
+  // on its own, libairspy before 1.0.11 (still what Homebrew ships) leaves a thread waiting
+  // forever, and airspy_close() then never returns (Linux) or frees memory after libusb_exit()
+  // and crashes (macOS). Exiting releases the device either way.
+  int const stall_polls = 20; // No samples for 2 s is a device gone too
+  uint64_t last_callbacks = atomic_load(&sdr->callbacks);
+  int idle_polls = 0;
   enum state s;
   while((s = atomic_load(&sdr->state)) == RUNNING || s == STARTING){
     usleep(100000); // 10 hz
     if(!airspy_is_streaming(sdr->device)){
-      airspy_stop_rx(sdr->device);
-      airspy_close(sdr->device);
-      fprintf(stderr,"airspy has aborted, exiting radiod\n");
+      fprintf(stderr,"airspy %llx: stream stopped by libairspy (USB error or device gone), exiting radiod\n",(long long unsigned)sdr->SN);
       exit(EX_NOINPUT); // Device stopped on its own, that's an error
+    }
+    uint64_t const callbacks = atomic_load(&sdr->callbacks);
+    if(callbacks != last_callbacks){
+      last_callbacks = callbacks;
+      idle_polls = 0;
+    } else if(++idle_polls >= stall_polls){
+      fprintf(stderr,"airspy %llx: no samples for %d s, exiting radiod\n",(long long unsigned)sdr->SN,stall_polls/10);
+      exit(EX_NOINPUT);
     }
   }
   airspy_stop_rx(sdr->device);
@@ -415,6 +432,7 @@ static int rx_callback(airspy_transfer *transfer){
     frontend->samp_since_over += sampcount;
 
   frontend->samples += sampcount;
+  atomic_fetch_add_explicit(&sdr->callbacks,1,memory_order_relaxed);
   write_rfilter(&frontend->in,NULL,sampcount); // Update write pointer, invoke FFT
   if(sampcount != 0)
     frontend->if_power += Power_alpha * ((float)in_energy / sampcount - frontend->if_power);
