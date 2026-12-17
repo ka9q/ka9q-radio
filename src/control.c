@@ -1545,7 +1545,7 @@ static void display_filtering(WINDOW *w,chan_t const *chan){
     int fftout = lrint(N * chan->output.samprate / Frontend.samprate);
     pprintw(w,row++,col,"FFT out","%'d c ",fftout);
   }
-  if(Frontend.samprate != 0 && N != 0 && Frontend.L != 0 && Frontend.M != 0){
+  if(Frontend.samprate != 0 && N != 0 && Frontend.L != 0 && Frontend.M > 1){ // M from status; M == 1 would divide by zero
     Overlap = 1 + Frontend.L / (Frontend.M - 1); // recreate original overlap parameter
     pprintw(w,row++,col,"Overlap","%.1lf %% ",100./Overlap);
     pprintw(w,row++,col,"Bin width","%'.3lf Hz",Frontend.samprate / N);
