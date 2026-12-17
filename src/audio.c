@@ -36,6 +36,7 @@ static atomic_flag Opus_version_logged = ATOMIC_FLAG_INIT;
 static inline void sanity_check(float const *buf, int count);
 static int setup_opus(chan_t *chan);
 static int max_frames(chan_t *chan);
+static void skip_frames(chan_t *chan,int frames);
 
 // Send PCM output on stream; # of channels implicit in chan->output.channels
 int send_output(chan_t * restrict const chan, float const * restrict buffer, int frames, bool const mute){
@@ -45,12 +46,7 @@ int send_output(chan_t * restrict const chan, float const * restrict buffer, int
   int const max_frames_per_pkt = max_frames(chan); // depends on coding; divides by the channel count
 
   if(mute){
-    // Still increment timestamp
-    if(chan->output.encoding == OPUS || chan->output.encoding == OPUS_VOIP)
-      chan->output.rtp.timestamp += frames * OPUS_SAMPRATE / chan->output.samprate; // Opus always at 48 kHz
-    else
-      chan->output.rtp.timestamp += frames;
-    chan->output.silent = true;
+    skip_frames(chan,frames); // Still increment timestamp
     return 0;
   }
   if(frames > 0 && buffer != NULL){
@@ -60,17 +56,16 @@ int send_output(chan_t * restrict const chan, float const * restrict buffer, int
 	return 0;
     }
   }
-  if(buffer == NULL)
+  bool const flush = buffer == NULL; // No data: send whatever is queued
+  int const skipped = flush ? frames : 0;
+  if(flush)
     frames = 0;
 
   useconds_t const pacing = chan->output.pacing ? 1000 : 0; // fix it at a millisecond for now
   int frames_sent = 0;
   int available_frames = chan->output.queue_length + frames;
-  if(frames == 0){
-    chan->output.queue_age = chan->output.maxdelay + 1; // empty request means to flush the queue
-  }
   while(available_frames >= max_frames_per_pkt
-	|| (available_frames > 0 && chan->output.queue_age >= chan->output.maxdelay)){
+	|| (available_frames > 0 && (flush || chan->output.queue_age >= chan->output.maxdelay))){
     // We have enough data to send at least one full size packet OR we've run out of time and there's something to send
     struct rtp_header rtp = {
       .version = RTP_VERS,
@@ -247,6 +242,8 @@ int send_output(chan_t * restrict const chan, float const * restrict buffer, int
     chan->output.queue_age++; // Timer runs whenever there's anything pending
   else
     chan->output.queue_age = 0;
+  if(skipped > 0)
+    skip_frames(chan,skipped); // Nothing was sent for these, but their time has passed
   return frames_sent;
 }
 
@@ -417,3 +414,12 @@ static inline void sanity_check(float const *buf, int count){
 #else
 static inline void sanity_check(float const *buf, int count){ (void)buf; (void)count; }
 #endif
+
+// Step the timestamp over frames that aren't sent, and have the next packet sent marked as following a gap
+static void skip_frames(chan_t * const chan,int const frames){
+  if(chan->output.encoding == OPUS || chan->output.encoding == OPUS_VOIP)
+    chan->output.rtp.timestamp += frames * OPUS_SAMPRATE / chan->output.samprate; // Opus always at 48 kHz
+  else
+    chan->output.rtp.timestamp += frames;
+  chan->output.silent = true;
+}
