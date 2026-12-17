@@ -834,6 +834,8 @@ static uint8_t OpusSilence20[] = {0xf8,0xff,0xfe}; // 20 ms Silence
 static uint8_t OpusSilence40[] = {0xf9,0xff,0xfe,0xff,0xfe}; // 40 ms Silence (2x 20 ms silence frames)
 static uint8_t OpusSilence60[] = {0xfb,0x03,0xff,0xfe,0xff,0xfe,0xff,0xfe}; // 60 ms Silence (3 x 20ms silence frames)
 
+// Returns number of samples emitted, which can be more than asked for if that's not a multiple of 2.5 ms
+// Caller updates the RTP timestamp and file sample counts
 static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
   if(sp == NULL || sp->fp == NULL || (sp->encoding != OPUS && sp->encoding != OPUS_VOIP))
     return -1;
@@ -844,6 +846,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
   ogg_packet oggPacket = { 0 }; // b_o_s and e_o_s are 0
   int samples_since_flush = 0;
   int plc_samples_generated = 0;
+  int emitted = 0;
   uint8_t buffer[128] = {0}; // much longer than needed
   int length = 0;
   while(samples > 0){
@@ -932,10 +935,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
     (void)ret;
     assert(ret == 0);
 
-    sp->rtp_state.timestamp += chunk; // also ready for next
-    sp->total_file_samples += chunk;
-    sp->samples_written += chunk;
-    sp->samples_remaining -= chunk;
+    emitted += chunk;
     samples -= chunk;
     samples_since_flush += chunk;
     if(Flushmode || samples_since_flush >= OPUS_SAMPRATE){
@@ -944,7 +944,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
       ogg_flush(sp);
     }
   }
-  return 0;
+  return emitted;
 }
 
 
@@ -999,7 +999,7 @@ static int send_opus_queue(struct session * const sp,bool const flush){
       // to indicate an actual packet loss. Don't send a PLC if the sender had merely
       // paused due to DTX or a squelch closure, that causes annoying artifacts
       bool const plc_ok = (qp->rtp.seq != sp->rtp_state.seq);
-      emit_opus_silence(sp,jump,plc_ok); // Might emit more if not on a frame boundary
+      jump = emit_opus_silence(sp,jump,plc_ok); // Might emit more if not on a frame boundary
       sp->current_segment_samples = 0; // gap resets
       sp->rtp_state.timestamp += jump; // also ready for next
       sp->total_file_samples += jump;
