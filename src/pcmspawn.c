@@ -204,6 +204,10 @@ int main(int argc,char * const argv[]){
     struct session *sp = lookup_session((const struct sockaddr *)&sender,pkt->rtp.ssrc,pkt->rtp.type);
     if(!sp){
       // Not found; create new session
+      // But not for a payload type we don't know: there's no sample rate or channel count
+      // to give the command, and the frame size below would be a division by zero
+      if(samprate_from_pt(pkt->rtp.type) == 0 || channels_from_pt(pkt->rtp.type) == 0)
+	continue;
       sp = create_session();
       assert(sp != NULL);
       // Initialize
