@@ -628,20 +628,22 @@ static int setup_hardware(char const *sname){
     fprintf(stderr,"calloc failed in notch filter setup\n");
     return 0;
   }
-  // Initialize spur list. MUST leave last entry zeroed as sentinel; also doubles as 0 Hz (DC) suppression
+  // Initialize spur list. MUST leave bin 0 in last entry as sentinel; also doubles as 0 Hz (DC) suppression
+  float const alpha = -expm1(-Blocktime / 10.0); //  very slow, 10 sec. Arbitrary, make adaptive.
   for(int i = 0; i < NSPURS; i++){
     int shift;
     double remainder; // Offset from bin center, Hz, e.g, -20 to +20. Or is it -25 to +25?
     int r = compute_tuning(N, Frontend.samprate, &shift, &remainder, Frontend.spurs[i]);
     if(r != 0)
-      break;
+      continue; // Not in range at this sample rate; there may be others after it
+    if(shift == 0)
+      break; // End of list
     notch->state = 0;
     notch->bin = abs(shift);
-    notch->alpha = -expm1(-Blocktime / 10.0); //  very slow, 10 sec. Arbitrary, make adaptive.
-    if(shift == 0) // DC is implicitly last
-      break;
+    notch->alpha = alpha;
     notch++;
   }
+  notch->alpha = alpha; // DC is always last
   return 0;
 }
 
