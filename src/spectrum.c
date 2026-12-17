@@ -391,12 +391,12 @@ static void wideband_poll(chan_t *chan){
       // Start with DC + positive frequencies, then wrap to negative
       int binp = shift >= 0 ? shift : fft_n/2 + shift; // what if fft_n is odd?
       assert(binp >= 0);
-      for(int i=0;i < bin_count && binp < fft_n/2+1 ; i++,binp++){
+      for(int i=0; i < bin_count; i++,binp++){
 	if(i == bin_count/2)
-	  binp -= bin_count; // crossed into negative output rang, Wrap input back to lowest frequency requested
+	  binp -= bin_count; // crossed into negative output range, Wrap input back to lowest frequency requested
 
 	if(binp < 0 || binp > fft_n/2)
-	  continue;
+	  continue; // Outside the front end passband, but the negative half may still be inside it
 	float const p = cnrmf(fft_out[binp]);
 	assert(isfinite(p));
 	if(isfinite(p))
