@@ -202,12 +202,13 @@ static void closedown(int a){
 
 // Increase or decrease logging level (thanks AI6VN for idea)
 static void verbosity(int a){
-  if(a == SIGUSR1)
+  if(a == SIGUSR1){
     Verbose++;
-  else if(a == SIGUSR2)
-    Verbose = (Verbose <= 0) ? 0 : Verbose - 1;
-  else
-    return;
+    fprintf(stderr,"Verbosity increased to %d\n",Verbose);
+  } else if(a == SIGUSR2 && Verbose > 0){
+    Verbose--;
+    fprintf(stderr,"Verbosity decreased to %d\n",Verbose);
+  }
 }
 
 
