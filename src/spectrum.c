@@ -44,8 +44,7 @@ int demod_spectrum(void *arg){
 
   // Parameters set by system input side
   assert(Blocktime != 0);
-  int const prio = chan->prio >= 10 ? chan->prio - 10 : 0; // don't let it go negative
-  realtime(prio); // Drop below demods
+  norealtime(); // Not urgent, don't block demods
   chan->status.output_interval = 0; // No automatic status updates
   chan->status.output_timer = 0; // No automatic status updates
   chan->output.silent = true; // we don't send anything there
