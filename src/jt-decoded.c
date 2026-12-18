@@ -60,7 +60,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;   // Sender's IP address and source port
+  struct sockaddr_storage sender;   // Sender's IP address and source port
 
   char filename[PATH_MAX];
   struct wav header;
@@ -101,7 +101,7 @@ enum {
   FT4,
 } Mode;
 
-struct sockaddr Sender;
+struct sockaddr_storage Sender;
 int Input_fd;
 struct session *Sessions;
 char const *Source;
@@ -195,7 +195,7 @@ int main(int argc,char *argv[]){
   // Set up input socket for multicast data stream from front end
   {
     char iface[1024];
-    struct sockaddr sock;
+    struct sockaddr_storage sock; // big enough for an IPv6 address
     resolve_mcast(PCM_mcast_address_text,&sock,DEFAULT_RTP_PORT,iface,sizeof(iface),0);
     Input_fd = listen_mcast(Source_socket,&sock,iface);
   }
@@ -222,7 +222,7 @@ void input_loop(){
   while(true){
     uint8_t buffer[PKTSIZE];
     socklen_t socksize = sizeof(Sender);
-    ssize_t size = recvfrom(Input_fd,buffer,sizeof(buffer),0,&Sender,&socksize);
+    ssize_t size = recvfrom(Input_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&Sender,&socksize);
     // stash time now in case we are slowed by the code below
     int64_t const now = utc_time_ns();
 
@@ -236,6 +236,7 @@ void input_loop(){
 
     struct rtp_header rtp;
     uint8_t const *dp = ntoh_rtp(&rtp,buffer);
+    size -= (dp - buffer);
     if(rtp.pad){
       // Remove padding
       size -= dp[size-1];
@@ -245,7 +246,6 @@ void input_loop(){
       continue; // Bogus RTP header
 
     int16_t const * const samples = (int16_t *)dp;
-    size -= (dp - buffer);
 
     struct session *sp;
     for(sp = Sessions;sp != NULL;sp=sp->next){
@@ -273,6 +273,8 @@ void input_loop(){
 
     sp->channels = channels_from_pt(sp->type);
     sp->samprate = samprate_from_pt(sp->type);
+    if(sp->channels == 0 || sp->samprate == 0)
+      continue; // Unknown payload type: nothing to write, and the channel count is divided by below
     int64_t const modtime = now % (int64_t)(Modetab[Mode].cycle_time * BILLION); // where we are in the cycle
 
     if(sp->fp == NULL){

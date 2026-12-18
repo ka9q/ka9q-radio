@@ -76,6 +76,7 @@ Command-line options:
 #include <syslog.h>
 #include <sys/mman.h>
 #include <complex.h>
+#include <ctype.h>
 
 #include "misc.h"
 #include "attr.h"
@@ -201,7 +202,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;      // Sender's IP address and source port
+  struct sockaddr_storage sender;      // Sender's IP address and source port
 
   char filename[PATH_MAX];
   bool can_seek;               // file is regular; can seek on it
@@ -339,7 +340,7 @@ static struct sockaddr_storage *Source_socket; // Remains NULL if Source == NULL
 static void closedown(int a);
 static void input_loop(void);
 static void cleanup(void);
-int session_file_init(struct session *sp,struct sockaddr const *sender);
+int session_file_init(struct session *sp,struct sockaddr_storage const *sender);
 static int close_session(struct session **spp);
 static int close_file(struct session *sp);
 static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string);
@@ -352,6 +353,7 @@ static int end_wav_stream(struct session *sp);
 static int send_wav_queue(struct session * const sp,bool flush);
 static int send_opus_queue(struct session * const sp,bool flush);
 static int send_queue(struct session * const sp,bool flush);
+static void sanitize_string(char *cp);
 
 static struct option Options[] = {
   {"catmode", no_argument, NULL, 'c'}, // Send single stream to stdout
@@ -880,7 +882,7 @@ static bool grab_queue_stats(uint32_t *tx_queue_depth,uint32_t *rx_queue_depth,u
   return false;
 }
 
-static void wd_state_machine(struct session * const sp,struct sockaddr const *sender,void *samples,int buffer_size){
+static void wd_state_machine(struct session * const sp,struct sockaddr_storage const *sender,void *samples,int buffer_size){
   if (!wd_mode || NULL == sp){
     return;
   }
@@ -1131,7 +1133,7 @@ static void fix_mode(struct session * const sp){
   }
 }
 
-static void bpsk_state_machine(struct session * const sp,struct sockaddr const *sender,void *samples,int buffer_size,int64_t sender_time){
+static void bpsk_state_machine(struct session * const sp,struct sockaddr_storage const *sender,void *samples,int buffer_size,int64_t sender_time){
   (void)sender;
   if (NULL == sp){
     return;
@@ -1594,10 +1596,14 @@ void extract_source(uint8_t const * const buffer,int length){
     if(type == EOL)
       break; // End of list
 
+    if(cp >= buffer + length)
+      break; // no length byte
     unsigned int optlen = *cp++;
     if(optlen & 0x80){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
+      if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
+        break; // length field is too long or runs past the packet
       optlen = 0;
       while(length_of_length > 0){
         optlen <<= 8;
@@ -1691,7 +1697,7 @@ static void check_stream_skew(int64_t clocktime_ns){
 // Read both data and status from RTP network socket, assemble blocks of samples
 // Doing both in one thread avoids a lot of synchronization problems with the session structure, since both write it
 static void input_loop(){
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   int64_t last_scan_time = 0;
   while(true){
     // Receive status or data
@@ -1707,7 +1713,7 @@ static void input_loop(){
       // Process status packet
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      int length = recvfrom(Status_fd,buffer,sizeof(buffer),0,&sender,&socksize);
+      int length = recvfrom(Status_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(length < 0){    // ??
 	fprintf(stderr,"recvfrom status: %s\n",strerror(errno));
 	goto statdone; // Some sort of error
@@ -1812,7 +1818,7 @@ static void input_loop(){
     if(pfd[0].revents & (POLLIN|POLLPRI)){
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,&sender,&socksize);
+      int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(size <= 0){    // ??
 	perror("recvfrom");
 	goto datadone; // Some sort of error, quit
@@ -1822,6 +1828,7 @@ static void input_loop(){
 
       struct rtp_header rtp;
       uint8_t *dp = (uint8_t *)ntoh_rtp(&rtp,buffer);
+      size -= (dp - buffer);
       if(rtp.pad){
 	// Remove padding
 	size -= dp[size-1];
@@ -1829,8 +1836,6 @@ static void input_loop(){
       }
       if(size <= 0)
 	goto datadone; // Bogus RTP header
-
-      size -= (dp - buffer);
 
       if(Ssrc != 0 && rtp.ssrc != Ssrc)
 	goto datadone;
@@ -2032,7 +2037,7 @@ static void cleanup(void){
   }
 }
 
-int session_file_init(struct session *sp,struct sockaddr const *sender){
+int session_file_init(struct session *sp,struct sockaddr_storage const *sender){
   if(sp->fp != NULL)
     return 0;
   sp->starting_offset = 0;
@@ -2063,7 +2068,13 @@ int session_file_init(struct session *sp,struct sockaddr const *sender){
 	  snprintf(temp,sizeof(temp),"$");
 	  break;
 	case 'd':
-	  snprintf(temp,sizeof(temp),"%s",sp->frontend.description);
+	  {
+	    // The description comes off the network and goes into a shell command
+	    char *sanity = strdup(sp->frontend.description);
+	    sanitize_string(sanity);
+	    snprintf(temp,sizeof(temp),"%s",sanity);
+	    FREE(sanity);
+	  }
 	  break;
 	case 'h':
 	  snprintf(temp,sizeof(temp),"%.1lf",sp->chan.tune.freq);
@@ -2744,4 +2755,11 @@ static int end_wav_stream(struct session *sp){
     return -1;
   sp->last_active = gps_time_ns();
   return 0;
+}
+static void sanitize_string(char *cp){
+  for(; *cp != '\0'; cp++){
+    unsigned char const c = *cp;
+    if(!(isalnum(c) || c == ' ' || c == '_' || c == '-' || c == '.' || c == '@' || c == '+' || c == ',' || c == ':' || c == '/'))
+       *cp = '_';
+  }
 }

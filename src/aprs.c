@@ -116,18 +116,21 @@ int main(int argc,char *argv[]){
     hints.ai_protocol = IPPROTO_UDP;
     hints.ai_flags = AI_ADDRCONFIG | AI_NUMERICSERV;
 
-    // If no domain zone is specified, assume .local (i.e., for multicast DNS)
-    char full_host[PATH_MAX+6];
-    if(strchr(Dest,'.') == NULL)
-      snprintf(full_host,sizeof(full_host),"%s.local",Dest);
-    else
-      strlcpy(full_host,Dest,sizeof(full_host));
-
+    // Split off the port in a copy; Dest may be a string constant, and the host name must not include it
+    char dest[PATH_MAX];
+    strlcpy(dest,Dest,sizeof(dest));
     char *port;
-    if((port = strrchr(Dest,':')) != NULL)
+    if((port = strrchr(dest,':')) != NULL)
       *port++ = '\0';
     else
       port = "4533"; // Default for rotctld
+
+    // If no domain zone is specified, assume .local (i.e., for multicast DNS)
+    char full_host[PATH_MAX+6];
+    if(strchr(dest,'.') == NULL)
+      snprintf(full_host,sizeof(full_host),"%s.local",dest);
+    else
+      strlcpy(full_host,dest,sizeof(full_host));
 
 
     int const ecode = getaddrinfo(full_host,port,&hints,&results);
@@ -142,13 +145,14 @@ int main(int argc,char *argv[]){
     struct sockaddr *sock = (struct sockaddr *)&rotctl;
 
     memcpy(&rotctl,results->ai_addr,results->ai_addrlen);
+    socklen_t const rotlen = results->ai_addrlen; // BSD connect() insists on the real length
     freeaddrinfo(results); results = NULL;
 
     if((rot_fd = socket(sock->sa_family,SOCK_STREAM,0)) == -1){
       perror("rotor socket");
       exit(1);
     }
-    if(connect(rot_fd,(struct sockaddr *)&rotctl,sizeof(rotctl)) == -1){
+    if(connect(rot_fd,(struct sockaddr *)&rotctl,rotlen) == -1){
       perror("rotor socket connect");
       exit(1);
     }
@@ -195,7 +199,7 @@ int main(int argc,char *argv[]){
 
     south_x = coslong*sinlat;
     south_y = sinlong*sinlat;
-    south_z = -(sinlong*sinlong*sinlat + coslong*coslong*coslat);
+    south_z = -coslat; // east x up: -(sinlong*sinlong + coslong*coslong) * coslat
   }
 
   // Set up multicast input
@@ -430,35 +434,47 @@ char *parse_position(char *data,double *latitude,double *longitude,double *altit
   } else
     return NULL;
 }
+// Latitude digit from a Mic-E destination character: 0-9, A-J and P-Y are digits; K, L and Z stand for a space
+static int mice_digit(int c){
+  if(c >= '0' && c <= '9')
+    return c - '0';
+  if(c >= 'A' && c <= 'J')
+    return c - 'A';
+  if(c >= 'P' && c <= 'Y')
+    return c - 'P';
+  return 0;
+}
 char *parse_mice_position(struct ax25_frame *frame,char *data,double *latitude, double *longitude){
   if(frame == NULL || data == NULL)
     return NULL;
 
   {
-    int deg = (frame->dest[0] & 0xf) * 10 + (frame->dest[1] & 0xf);
-    int minutes = (frame->dest[2] & 0xf) * 10 + (frame->dest[3] & 0xf);
-    int hun_mins = (frame->dest[4] & 0xf) * 10 + (frame->dest[5] & 0xf);
+    int deg = mice_digit(frame->dest[0]) * 10 + mice_digit(frame->dest[1]);
+    int minutes = mice_digit(frame->dest[2]) * 10 + mice_digit(frame->dest[3]);
+    int hun_mins = mice_digit(frame->dest[4]) * 10 + mice_digit(frame->dest[5]);
     *latitude = deg + minutes/60. + hun_mins / 6000.;
+    if(frame->dest[3] < 'P') // 0-9 or L is south, P-Z north
+      *latitude *= -1;
   }
   // longitude is in I field (did I say how incredibly painfully ugly this is??)
   data++;
   {
     int deg = *data++ - 28;
+    if(frame->dest[4] >= 'P') // P-Z: longitude offset of 100, applied before the two special ranges
+      deg += 100;
     if(180 <= deg && deg <= 189)
       deg -= 80;
     else if(190 <= deg && deg <= 199)
       deg -= 190;
-    if(frame->dest[4] & 0x40)
-      deg += 100;
 
     int minutes = *data++ - 28;
-    if(minutes > 60)
+    if(minutes >= 60)
       minutes -= 60;
     int hun_mins = *data++ - 28;
 
     *longitude = deg + minutes / 60. + hun_mins / 6000.;
   }
-  if(frame->dest[3] & 0x40)
+  if(frame->dest[5] >= 'P') // P-Z is west, 0-9 or L east
     *longitude *= -1;
   return data;
 }

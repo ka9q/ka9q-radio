@@ -132,7 +132,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;      // Sender's IP address and source port
+  struct sockaddr_storage sender;      // Sender's IP address and source port
 
   char filename[PATH_MAX+10];  // allow room for suffixes
   bool can_seek;               // file is regular; can seek on it
@@ -214,9 +214,10 @@ static void process_data(int);
 static void scan_sessions(void);
 
 static void cleanup(void);
-static int session_file_init(struct session *sp,struct sockaddr const *sender,int64_t timestamp);
+static int session_file_init(struct session *sp,struct sockaddr_storage const *sender,int64_t timestamp);
 static int close_session(struct session **spp);
 static int close_file(struct session *sp,char const *reason);
+static uint8_t *put32_le(uint8_t *out,uint32_t x);
 static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string);
 static int start_ogg_opus_stream(struct session *sp);
 static int emit_ogg_opus_tags(struct session *sp);
@@ -470,9 +471,9 @@ static void input_loop(){
 static void process_status(int fd){
   // Process status packet, if present
   uint8_t buffer[PKTSIZE];
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   socklen_t socksize = sizeof(sender);
-  ssize_t const length = recvfrom(fd, buffer, sizeof buffer, 0, &sender,&socksize);
+  ssize_t const length = recvfrom(fd, buffer, sizeof buffer, 0, (struct sockaddr *)&sender,&socksize);
   if(length < 0){    // ??
     perror("recvfrom");
     return; // Some sort of error
@@ -584,9 +585,9 @@ static void process_status(int fd){
 static void process_data(int fd){
   // Process data packet, if any
   uint8_t buffer[PKTSIZE];
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   socklen_t socksize = sizeof(sender);
-  ssize_t size = recvfrom(fd,buffer,sizeof(buffer),0,&sender,&socksize);
+  ssize_t size = recvfrom(fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
   if(size <= 0){    // ??
     perror("recvfrom");
     return;
@@ -608,6 +609,7 @@ static void process_data(int fd){
 
   struct rtp_header rtp;
   uint8_t const * const dp = (uint8_t *)ntoh_rtp(&rtp,buffer);
+  size -= (dp - buffer);
   if(rtp.pad){
     // Remove padding
     size -= dp[size-1];
@@ -615,8 +617,6 @@ static void process_data(int fd){
   }
   if(size <= 0)
     return; // Bogus RTP header
-
-  size -= (dp - buffer);
 
   if(Ssrc != 0 && rtp.ssrc != Ssrc)
     return;
@@ -646,6 +646,32 @@ static void process_data(int fd){
     sp->prev = NULL;
     Sessions = sp;
   }
+  int framesize = 0; // Bytes per sample time, not used for Opus
+  if(sp->encoding != OPUS && sp->encoding != OPUS_VOIP){
+    int sampsize;
+    switch (sp->encoding) {
+    case F32LE:
+    case F32BE:
+      sampsize = sizeof(float);
+      break;
+    case S16LE:
+    case S16BE:
+    case F16LE:
+    case F16BE:
+      sampsize = sizeof(int16_t);
+      break;
+    case MULAW:
+    case ALAW:
+      sampsize = sizeof(uint8_t);
+      break;
+    default:
+      sampsize = 0;
+      break;
+    }
+    framesize = sp->channels * sampsize;
+    if(framesize == 0)
+      return; // invalid, can't process; don't create a file or queue the packet
+  }
   clock_gettime(CLOCK_REALTIME,&sp->last_active);
   if(sp->fp == NULL && !sp->complete){
     int64_t sender_time = sp->chan.clocktime + (int64_t)BILLION * (UNIX_EPOCH - GPS_UTC_OFFSET);
@@ -664,29 +690,6 @@ static void process_data(int fd){
     } else {
       if(!Raw)
 	start_wav_stream(sp); // Don't emit wav header in --raw
-      int sampsize;
-      switch (sp->encoding) {
-      case F32LE:
-      case F32BE:
-        sampsize = sizeof(float);
-	break;
-      case S16LE:
-      case S16BE:
-      case F16LE:
-      case F16BE:
-        sampsize = sizeof(int16_t);
-	break;
-      case MULAW:
-      case ALAW:
-        sampsize = sizeof(uint8_t);
-	break;
-      default:
-	sampsize = 0;
-	break;
-      }
-      int const framesize = sp->channels * sampsize;
-      if(framesize == 0)
-	return; // invalid, can't process
 
       if(sp->fp != NULL){
 	if(sp->can_seek){
@@ -751,6 +754,7 @@ static void process_data(int fd){
   struct reseq * const qp = &sp->reseq[qi];
   qp->inuse = true;
   qp->rtp = rtp;
+  FREE(qp->data); // Slot may still hold a duplicate, or a packet never sent. OK if NULL
   qp->data = malloc(size);
   assert(qp->data != NULL);
   qp->size = size;
@@ -1164,7 +1168,7 @@ static void cleanup(void){
     Sessions = next_s;
   }
 }
-static int session_file_init(struct session *sp,struct sockaddr const *sender,int64_t timestamp){
+static int session_file_init(struct session *sp,struct sockaddr_storage const *sender,int64_t timestamp){
   if(sp->fp != NULL)
     return 0;
 
@@ -1672,9 +1676,7 @@ static int emit_ogg_opus_tags(struct session *sp){
   uint8_t opusTags[2048] = { "OpusTags" }; // Variable length, not easily represented as a structure
   uint8_t *wp = opusTags + 8;
   wp = encodeTagString(wp,sizeof(opusTags) - (wp - opusTags),"KA9Q-radio"); // Vendor - don't bother computing actual remaining sp
-  int32_t *np = (int32_t *)wp;
-  *np++ = 8; // Number of tags follows
-  wp = (uint8_t *)np;
+  wp = put32_le(wp,8); // Number of tags follows
   {
     char temp[256];
     snprintf(temp,sizeof(temp),"ENCODER=KA9Q radiod - %s",opus_get_version_string());
@@ -1779,6 +1781,16 @@ static int end_ogg_opus_stream(struct session *sp){
 }
 
 
+// Store a 32-bit integer in 4 bytes, little endian, at any alignment
+// Return pointer to first unused byte in output
+static uint8_t *put32_le(uint8_t *out,uint32_t x){
+  *out++ = (uint8_t)x;
+  *out++ = (uint8_t)(x >> 8);
+  *out++ = (uint8_t)(x >> 16);
+  *out++ = (uint8_t)(x >> 24);
+  return out;
+}
+
 // Encode a string as {length,string}, with length in 4 bytes, little endian, string without terminating null
 // Return pointer to first unused byte in output
 // Used in writing Ogg tags
@@ -1786,13 +1798,11 @@ static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string){
   if(out == NULL || string == NULL || size <= sizeof(uint32_t))
     return out;
 
-  size_t const len = strlen(string);
-  uint32_t * const wp = (uint32_t *)out;
-  *wp = (uint32_t)len;
-  uint8_t *sp = out + sizeof(uint32_t);
   size -= sizeof(uint32_t);
-  memcpy(sp,string,min(len,size));
-  sp += min(len,size);
+  size_t const len = min(strlen(string),size); // the length written is the length copied
+  uint8_t *sp = put32_le(out,(uint32_t)len);
+  memcpy(sp,string,len);
+  sp += len;
   return sp;
 }
 // Write WAV header at start of file

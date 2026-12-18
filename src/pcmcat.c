@@ -28,7 +28,7 @@ struct pcmstream {
   uint32_t ssrc;            // RTP Sending Source ID
   int type;                 // RTP type (10,11,20)
 
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   char const *source;
   int framesize;            // Bytes per timestamp increment
 
@@ -48,7 +48,7 @@ static int Input_fd = -1;
 static struct pcmstream Pcmstream;
 static uint32_t Ssrc; // Requested SSRC
 
-static int init(struct pcmstream *pc,struct rtp_header const *rtp,struct sockaddr const *sender);
+static int init(struct pcmstream *pc,struct rtp_header const *rtp,struct sockaddr_storage const *sender);
 
 int main(int argc,char *argv[]){
   App_path = argv[0];
@@ -98,11 +98,11 @@ int main(int argc,char *argv[]){
   // Receive audio multicasts, multiplex into sessions, send to output
   // What do we do if we get different streams?? think about this
   while(true){
-    struct sockaddr sender;
+    struct sockaddr_storage sender;
     socklen_t socksize = sizeof(sender);
     uint8_t buffer[PKTSIZE];
     // Gets all packets to multicast destination address, regardless of sender IP, sender port, dest port, ssrc
-    int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,&sender,&socksize);
+    int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
     if(size == -1){
       if(errno != EINTR){ // Happens routinely
 	perror("recvmsg");
@@ -212,7 +212,7 @@ int main(int argc,char *argv[]){
   }
   exit(0); // Not reached
 }
-static int init(struct pcmstream *pc,struct rtp_header const *rtp,struct sockaddr const *sender){
+static int init(struct pcmstream *pc,struct rtp_header const *rtp,struct sockaddr_storage const *sender){
   // First packet on stream, initialize
   pc->ssrc = rtp->ssrc;
   pc->type = rtp->type;

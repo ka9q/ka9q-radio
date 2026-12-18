@@ -234,7 +234,7 @@ int main(int argc,char * const argv[]){
     pkt->data = NULL;
     pkt->len = 0;
 
-    struct sockaddr sender;
+    struct sockaddr_storage sender;
     socklen_t socksize = sizeof(sender);
     ssize_t size = recvfrom(Input_fd,&pkt->content,sizeof(pkt->content),0,(struct sockaddr *)&sender,&socksize);
 
@@ -251,13 +251,14 @@ int main(int argc,char * const argv[]){
     // Extract and convert RTP header to host format
     uint8_t const *dp = ntoh_rtp(&pkt->rtp,pkt->content);
     pkt->data = dp;
-    pkt->len = size - (dp - pkt->content);
-    if(pkt->rtp.pad){
-      pkt->len -= dp[pkt->len-1];
+    ssize_t len = size - (dp - pkt->content); // Signed: a bad header or pad count can take it below zero
+    if(len > 0 && pkt->rtp.pad){
+      len -= dp[len-1];
       pkt->rtp.pad = 0;
     }
-    if(pkt->len <= 0)
+    if(len <= 0)
       continue; // Used to be an assert, but would be triggered by bogus packets
+    pkt->len = len;
 
     // Find appropriate session; create new one if necessary
     struct session *sp = lookup_session((const struct sockaddr *)&sender,pkt->rtp.ssrc);
@@ -267,7 +268,7 @@ int main(int argc,char * const argv[]){
       assert(sp != NULL);
       // Initialize
       sp->source = formatsock(&sender,false);
-      memcpy(&sp->sender,&sender,sizeof(struct sockaddr));
+      memcpy(&sp->sender,&sender,sizeof(sp->sender));
       sp->rtp_state_out.ssrc = sp->rtp_state_in.ssrc = pkt->rtp.ssrc;
       sp->rtp_state_in.seq = pkt->rtp.seq;
       sp->rtp_state_in.timestamp = pkt->rtp.timestamp;

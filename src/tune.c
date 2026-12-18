@@ -255,7 +255,7 @@ int main(int argc,char *argv[]){
   // Begin polling SSRC to ensure the multicast group is up and radiod is listening
   long long last_command_time = 0;
 
-  if(Low > High){
+  if(Low != INFINITY && High != INFINITY && Low > High){ // only when both were given
     float temp = Low;
     Low = High;
     High = temp;
@@ -326,12 +326,13 @@ int main(int argc,char *argv[]){
 
       if(Encoding == OPUS_VOIP){
 	// Special case: ordinary opus + OPUS_APPLICATION_VOIP option
+	// Leave Encoding alone, we may have to send this again
 	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_VOIP);
-	Encoding = OPUS;
+	encode_int(&bp,OUTPUT_ENCODING,OPUS);
       } else if(Encoding == OPUS){
 	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_AUDIO);
-      }
-      if(Encoding != NO_ENCODING)
+	encode_int(&bp,OUTPUT_ENCODING,OPUS);
+      } else if(Encoding != NO_ENCODING)
 	encode_int(&bp,OUTPUT_ENCODING,Encoding);
 
       if(RFgain != INFINITY)
@@ -395,10 +396,14 @@ int main(int argc,char *argv[]){
       enum status_type type = *cp++;
       if(type == EOL)
 	break;
+      if(cp >= response_buffer + length)
+        break; // no length byte
       unsigned int optlen = *cp++;
       if(optlen & 0x80){
          // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
          int length_of_length = optlen & 0x7f;
+         if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > response_buffer + length)
+           break; // length field is too long or runs past the packet
          optlen = 0;
          while(length_of_length > 0){
             optlen <<= 8;

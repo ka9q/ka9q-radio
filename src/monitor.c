@@ -467,10 +467,9 @@ void vote(sess_t *sp){
   for(int i=0; i < HSIZE;i++){
     if(sp->snr <= Hysteresis_table[i].snr)
       continue;
-    if(sp->snr > best->snr + Hysteresis_table[i].hysteresis){
+    if(sp->snr > best->snr + Hysteresis_table[i].hysteresis)
       atomic_store_explicit(&Best_session,sp,memory_order_release); // we won
-      break;
-    }
+    break; // only the first row we're above applies; the last ones have no hysteresis
   }
   pthread_mutex_unlock(&Sess_mutex);
 }
@@ -484,7 +483,7 @@ void *statproc(void *arg){
     pthread_setname(name);
   }
 
-  struct sockaddr sock = {0};
+  struct sockaddr_storage sock = {0}; // big enough for an IPv6 address
   char iface[1024] = {0};
   resolve_mcast(mcast_address_text,&sock,DEFAULT_STAT_PORT,iface,sizeof(iface),0);
   int const status_fd = listen_mcast(Source_socket,&sock,iface);
@@ -592,8 +591,10 @@ sess_t *lookup_or_create_session(struct sockaddr_storage const *sender,const uin
     }
   }
   // Assign an empty spot
-  if(first_idle == -1)
-    return NULL;
+  if(first_idle == -1){
+    pthread_mutex_unlock(&Sess_mutex);
+    return NULL; // table is full
+  }
 
   sess_t * const sp = Sessions + first_idle;
   memset(sp,0,sizeof(sess_t));

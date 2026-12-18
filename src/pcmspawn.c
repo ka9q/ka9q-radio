@@ -32,7 +32,7 @@ struct session {
   struct session *next;
   int type;                 // input RTP type (10,11)
 
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   char const *source;
 
   FILE *pipe;
@@ -192,23 +192,28 @@ int main(int argc,char * const argv[]){
     // Extract and convert RTP header to host format
     uint8_t const *dp = ntoh_rtp(&pkt->rtp,pkt->content);
     pkt->data = dp;
-    pkt->len = size - (dp - pkt->content);
-    if(pkt->rtp.pad){
-      pkt->len -= dp[pkt->len-1];
+    ssize_t len = size - (dp - pkt->content); // Signed: a bad header or pad count can take it below zero
+    if(len > 0 && pkt->rtp.pad){
+      len -= dp[len-1];
       pkt->rtp.pad = 0;
     }
-    if(pkt->len <= 0)
+    if(len <= 0)
       continue; // Used to be an assert, but would be triggered by bogus packets
+    pkt->len = len;
 
     // Find appropriate session; create new one if necessary
     struct session *sp = lookup_session((const struct sockaddr *)&sender,pkt->rtp.ssrc,pkt->rtp.type);
     if(!sp){
       // Not found; create new session
+      // But not for a payload type we don't know: there's no sample rate or channel count
+      // to give the command, and the frame size below would be a division by zero
+      if(samprate_from_pt(pkt->rtp.type) == 0 || channels_from_pt(pkt->rtp.type) == 0)
+	continue;
       sp = create_session();
       assert(sp != NULL);
       // Initialize
       sp->source = formatsock(&sender,false);
-      memcpy(&sp->sender,&sender,sizeof(struct sockaddr));
+      memcpy(&sp->sender,&sender,sizeof(sp->sender));
       sp->rtp_state.ssrc = pkt->rtp.ssrc;
       sp->rtp_state.seq = pkt->rtp.seq; // Can cause a spurious drop indication if # pcm pkts != # opus pkts
       sp->rtp_state.timestamp = pkt->rtp.timestamp;
@@ -316,10 +321,14 @@ void * status(void *p){
 	if(type == EOL)
 	  break;
 
+	if(cp >= buffer + length)
+	  break; // no length byte
 	unsigned int optlen = *cp++;
 	if(optlen & 0x80){
 	  // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
 	  int length_of_length = optlen & 0x7f;
+	  if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
+	    break; // length field is too long or runs past the packet
 	  optlen = 0;
 	  while(length_of_length > 0){
 	    optlen <<= 8;

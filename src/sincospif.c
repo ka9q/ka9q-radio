@@ -8,7 +8,8 @@
 #include <stdbool.h>
 
 // Single precision version
-static inline double mod2f(double x) {
+// Keep this in float: in double, 2 - 1e-9 passes the test against 2 and then rounds up to 2 in the caller
+static inline float mod2f(float x) {
     // reduce x into [0, 2)
     x -= floorf(x * 0.5f) * 2.0f;
     if (x < 0.0f) x += 2.0f;

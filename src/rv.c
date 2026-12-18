@@ -37,7 +37,7 @@ _Thread_local xoshiro256ss_state Rand_state[4];
 _Thread_local bool Rand_init;
 
 // Rotate left
-inline uint64_t rotl64(uint64_t x, int k){
+static inline uint64_t rotl64(uint64_t x, int k){
     return (x << k) | (x >> (64 - k));
 }
 // SplitMix64 for seeding xoshiro256**
@@ -61,7 +61,7 @@ void xoshiro256ss_seed(xoshiro256ss_state *st, uint64_t seed){
     }
 }
 // Generate next 64-bit output
-inline uint64_t xoshiro256ss_next(xoshiro256ss_state *st){
+static inline uint64_t xoshiro256ss_next(xoshiro256ss_state *st){
   const uint64_t result = rotl64(st->s[1] * 5, 7) * 9;
   const uint64_t t = st->s[1] << 17;
   st->s[2] ^= st->s[0];

@@ -131,13 +131,16 @@ float estimate_noise(chan_t const *chan,int shift){
     if(mbin < 0 || mbin >= master->bins)
       return 0; // wraparound gives me a headache. Just give up
 
-    for(int i=0; i < nbins; i++){
+    int i;
+    for(i=0; i < nbins; i++){
       energies[i] = cnrmf(fdomain[mbin]);
       if(++mbin == master->bins)
 	mbin = 0; // wrap around from neg freq to pos freq
       if(mbin == master->bins/2)
 	break; // fallen off the right edge
     }
+    if(i < nbins)
+      nbins = i + 1; // Stopped at the edge; use only the bins we filled in
   }
   static float correction = 0;
   if(correction == 0){

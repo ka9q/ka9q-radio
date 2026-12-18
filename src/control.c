@@ -189,10 +189,10 @@ static void getentry(char const *prompt,char *response,int len){
   wrefresh(pwin);
   echo();
   timeout(-1);
-  // Manpage for wgetnstr doesn't say whether a terminating
-  // null is stashed. Hard to believe it isn't, but this is to be sure
+  // wgetnstr() takes up to n characters and then adds the terminating null,
+  // so n has to be one less than the buffer size
   memset(response,0,len);
-  int r = wgetnstr(pwin,response,len);
+  int r = wgetnstr(pwin,response,len-1);
   if(r != OK)
     memset(response,0,len); // Zero out the read buffer
   chomp(response);
@@ -1395,10 +1395,14 @@ static bool for_us(uint8_t const *buffer,size_t length,uint32_t ssrc){
     if(type == EOL)
       break; // end of list, no length
 
-    int optlen = *cp++;
+    if(cp >= buffer + length)
+      break; // no length byte
+    unsigned int optlen = *cp++;
     if(optlen & 0x80){
       // length is >= 128 bytes; fetch actual length from next N bytes, where N is low 7 bits of optlen
       int length_of_length = optlen & 0x7f;
+      if(length_of_length > (int)sizeof(optlen) || cp + length_of_length > buffer + length)
+        break; // length field is too long or runs past the packet
       optlen = 0;
       while(length_of_length > 0){
 	optlen <<= 8;
@@ -1700,6 +1704,8 @@ static void display_demodulator(WINDOW *w,chan_t const *chan){
       pprintw(w,row++,col,"Tone squelch","%.1lf Hz",chan->fm.tone_freq);
     if(isfinite(chan->fm.tone_deviation) && isfinite(chan->fm.tone_freq) && chan->fm.tone_freq != 0)
       pprintw(w,row++,col,"Tone dev","%.1lf Hz",chan->fm.tone_deviation);
+    if(chan->fm.dcs_code != 0)
+      pprintw(w,row++,col,"DCS squelch","%c%03d",chan->fm.dcs_inverted ? 'I' : 'D',chan->fm.dcs_code);
     if(chan->fm.rate != 1){
       pprintw(w,row++,col,"Deemph τ","%.1lf μs",chan->fm.rate);
       pprintw(w,row++,col,"Deemph gain","%+.1lf dB",chan->fm.gain);

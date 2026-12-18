@@ -115,6 +115,8 @@ struct ftab {
   double f;
   bool valid; // Will be false if mentioned in "except" list
   float tone; // PL/CTCSS tone, if any
+  int dcs_code;
+  bool dcs_inverted;
 };
 
 // Remaining global variables are linked mostly from radio_status.c
@@ -137,6 +139,7 @@ static int setup_hardware(char const *sname);
 static void *process_section(void *p);
 static int close_chan(chan_t *chan);
 static float get_tone(char const *sname,int i);
+static void get_dcs(char const *sname,int i,int *code,bool *inverted);
 static int fcompare(void const *ap, void const *bp); // Compare frequencies in table entries
 static int tcompare(void const *ap,void const *bp); // Lookup frequency in sorted table
 static uint32_t round2(uint32_t v);
@@ -375,8 +378,8 @@ int loadconfig(char const *file){
 	sin->sin_family = AF_INET;
 	sin->sin_addr.s_addr = htonl(make_maddr(Metadata_dest_string));
 	sin->sin_port = htons(DEFAULT_STAT_PORT);
-      } else {
-	fprintf(stderr,"Can't resolve status = %s\n", status);
+	if(use_dns)
+	  fprintf(stderr,"Can't resolve status = %s; using a hashed multicast address\n", status);
       }
     }
   }
@@ -628,20 +631,22 @@ static int setup_hardware(char const *sname){
     fprintf(stderr,"calloc failed in notch filter setup\n");
     return 0;
   }
-  // Initialize spur list. MUST leave last entry zeroed as sentinel; also doubles as 0 Hz (DC) suppression
+  // Initialize spur list. MUST leave bin 0 in last entry as sentinel; also doubles as 0 Hz (DC) suppression
+  float const alpha = -expm1(-Blocktime / 10.0); //  very slow, 10 sec. Arbitrary, make adaptive.
   for(int i = 0; i < NSPURS; i++){
     int shift;
     double remainder; // Offset from bin center, Hz, e.g, -20 to +20. Or is it -25 to +25?
     int r = compute_tuning(N, Frontend.samprate, &shift, &remainder, Frontend.spurs[i]);
     if(r != 0)
-      break;
+      continue; // Not in range at this sample rate; there may be others after it
+    if(shift == 0)
+      break; // End of list
     notch->state = 0;
     notch->bin = abs(shift);
-    notch->alpha = -expm1(-Blocktime / 10.0); //  very slow, 10 sec. Arbitrary, make adaptive.
-    if(shift == 0) // DC is implicitly last
-      break;
+    notch->alpha = alpha;
     notch++;
   }
+  notch->alpha = alpha; // DC is always last
   return 0;
 }
 
@@ -743,10 +748,15 @@ static void *process_section(void *arg){
       stop = tmp;
     }
     float tone = get_tone(sname,i);
+    int dcs_code;
+    bool dcs_inverted;
+    get_dcs(sname,i,&dcs_code,&dcs_inverted);
     // Must use doubles for radio frequencies!
     for(double f = start; f < stop && nchan < Nchannels; f += step){
       freq_table[nchan].valid = true;
       freq_table[nchan].tone = tone;
+      freq_table[nchan].dcs_code = dcs_code;
+      freq_table[nchan].dcs_inverted = dcs_inverted;
       freq_table[nchan++].f = f;
     }
     FREE(flist_copy);
@@ -782,9 +792,14 @@ static void *process_section(void *arg){
 	continue;
       }
       float const tone = get_tone(sname,i);
+      int dcs_code;
+      bool dcs_inverted;
+      get_dcs(sname,i,&dcs_code,&dcs_inverted);
       if(nchan < Nchannels){
 	freq_table[nchan].f = f;
 	freq_table[nchan].tone = tone;
+	freq_table[nchan].dcs_code = dcs_code;
+	freq_table[nchan].dcs_inverted = dcs_inverted;
 	freq_table[nchan++].valid = true;
       }
     }
@@ -841,11 +856,20 @@ static void *process_section(void *arg){
       } else if(chan->state == CHANNEL_STARTING)
 	break; // Got one
       pthread_mutex_unlock(&chan->status.lock); // Already exists, let it go and try another
+      chan = NULL;
+    }
+    if(chan == NULL){
+      // Every ssrc we tried belongs to a running channel; leave them alone
+      fprintf(stderr,"[%s] %'.3lf Hz: ssrcs %u-%u all in use, channel not created\n",
+	      sname,freq_table[i].f,ssrc - max_collisions,ssrc - 1);
+      continue;
     }
     // Set channel-specific fields
     assert(chan != NULL);
     snprintf(chan->name, sizeof chan->name, "%s %u", demod_name_from_type(chan->demod_type), chan->output.rtp.ssrc);
     chan->fm.tone_freq = freq_table[i].tone;
+    chan->fm.dcs_code = freq_table[i].dcs_code;
+    chan->fm.dcs_inverted = freq_table[i].dcs_inverted;
     set_freq(chan,freq_table[i].f);
     pthread_mutex_unlock(&chan->status.lock);
     pthread_mutex_lock(&Channel_list_mutex);
@@ -1077,6 +1101,9 @@ static int close_chan(chan_t * const chan){
   }
   FREE(chan->spectrum.bin_data);
   delete_filter_output(&chan->filter.out);
+  // The second filter (CW, ISB) too; the slot is overwritten when it's reused
+  delete_filter_output(&chan->filter2.out);
+  delete_filter_input(&chan->filter2.in);
   if(chan->opus.encoder != NULL){
     opus_encoder_destroy(chan->opus.encoder);
     chan->opus.encoder = NULL;
@@ -1274,7 +1301,10 @@ int downconvert(chan_t * const chan){
       return 1; // channel idle
     }
     pthread_mutex_unlock(&Frontend.status_mutex);
+    unsigned const jobnum = chan->filter.out.next_jobnum;
     execute_filter_output(&chan->filter.out,shift); // block until new data frame
+    // Blocks dropped because we fell far behind never get here; count them to keep the oscillator phase below
+    int const skipped = (int)(chan->filter.out.next_jobnum - jobnum) - 1;
     float complex * const restrict output = chan->filter.out.output.c;
     if(output == NULL){
       chan->filter.bin_shift = shift; // Needed by spectrum.c in wideband mode
@@ -1296,6 +1326,12 @@ int downconvert(chan_t * const chan){
     /* Block phase adjustment (folded into the fine tuning osc) in two parts:
        (a) phase_adjust is applied on each block when FFT bin shifts aren't divisible by Overlap; otherwise it's unity
        (b) second term keeps the phase continuous when shift changes
+           It is the filter's group delay, (M-1)/2 samples = N/(2*Overlap), expressed in bins: moving the signal
+           by d bins changes the filter's linear phase by pi*d/Overlap. It is exact because set_filter() centers
+           the impulse response at (M-1)/2; if that centering or the overlap changes, this term must change too.
+           (a) needs no extra term for a shift change.
+           This holds when the channel is retuned and the input stays put. When the front end is retuned the
+           input itself moves, and nothing here keeps the phase continuous across that.
        Be sure to Initialize chan->filter.bin_shift at startup to something bizarre to force this inequality on first call
        See "Analysis and Design of Efficient and Flexible Fast-Convolution Based Multirate Filter Banks" by Renfors, Yli-Kaakinen and harris,
        equation (12).
@@ -1313,6 +1349,8 @@ int downconvert(chan_t * const chan){
       chan->filter.bin_shift = shift;
     }
     chan->fine_phase += chan->filter.phase_adjust;
+    if(skipped > 0) // advance as if the dropped blocks had been processed (ignores any sweep)
+      chan->fine_phase += (uint64_t)skipped * (chan->filter.phase_adjust + olen * increment);
     if(sweep_increment != 0){
       chan->fine_phase = mixdown_chirp(output, olen, chan->fine_phase, increment, sweep_increment);
       increment += olen * sweep_increment;
@@ -1370,11 +1408,28 @@ void response(chan_t * const chan){
 
 // Set main downconverter filter, and filter2 if enabled, to specified channel bandwidth
 int set_channel_filter(chan_t * const chan){
-  // Limit to Nyquist rate
+  // Limit to Nyquist rate, less room for the filter skirt
+  // A response still up at the edge of the output band is cut off there by the bin selection alone
+  // That edge is far too sharp for the overlap, so the output aliases in time; a filter of +/- Nyquist
+  // gives an off-bin tone an error of about -40 dB, worst at the block edges
+  // The skirt of a Kaiser windowed sinc reaches its first null sqrt(1 + (beta/pi)^2) / T Hz beyond the edge,
+  // where T = Blocktime / (Overlap-1) is the length of the impulse response, the same at any output rate
   float const nyquist = chan->output.samprate / 2.0f;
-  float lower = max(chan->filter.min_IF, -nyquist);
-  float upper = min(chan->filter.max_IF, nyquist);
+  float const bp = chan->filter.kaiser_beta / M_PIf;
+  float const skirt = sqrtf(1 + bp * bp) * (float)((Overlap - 1) / Blocktime);
+  float limit = max(nyquist - skirt, nyquist / 2); // can't give it all up at very low sample rates
+  if(chan->filter.min_IF >= limit || chan->filter.max_IF <= -limit)
+    limit = nyquist; // passband lies wholly in the skirt allowance; leave as asked
+  float lower = max(chan->filter.min_IF, -limit);
+  float upper = min(chan->filter.max_IF, limit);
   assert(lower < upper); // already been checked and optionally swapped a few times
+  static _Thread_local bool warned;
+  if(Verbose > 0 && !warned && limit < nyquist && (chan->filter.min_IF < -limit || chan->filter.max_IF > limit)){
+    warned = true;
+    fprintf(stderr,"%s filter IF=[%'.0f,%'.0f] too wide for samprate %'d with kaiser beta %.1f, limited to [%'.0f,%'.0f] (reported once)\n",
+	    chan->name, chan->filter.min_IF, chan->filter.max_IF,
+	    chan->output.samprate, chan->filter.kaiser_beta, lower, upper);
+  }
 
   if(Verbose > 1)
     fprintf(stderr,"%s new filter: IF=[%'.0f,%'.0f], samprate %'d, kaiser beta %.1f, filter2 %d\n",
@@ -1410,8 +1465,8 @@ int set_channel_filter(chan_t * const chan){
     // Widen the main filter a little to keep its broad skirts from cutting into filter2's response
     // I.e., the main filter becomes a roofing filter
     // Again limit to Nyquist rate with some allowance for rolloff
-    lower = max(lower - margin, -nyquist + margin);
-    upper = min(upper + margin, nyquist - margin);
+    lower = max(lower - margin, -limit);
+    upper = min(upper + margin, limit);
   }
   // Set main filter
   set_filter(&chan->filter.out,
@@ -1485,6 +1540,22 @@ static float get_tone(char const *sname,int i){
     tone = 0;
   }
   return tone;
+}
+static void get_dcs(char const *sname,int i,int *code,bool *inverted){
+  char key[20];
+  if(i == -1)
+    snprintf(key,sizeof key,"dcs");
+  else
+    snprintf(key,sizeof key,"dcs%d",i);
+  char const *cp = config_getstring(Configtable,sname,key,NULL);
+  *code = 0;
+  *inverted = false;
+  if(cp != NULL && !parse_dcs_code(cp,code,inverted)){
+    fprintf(stderr,"[%s] Invalid DCS code '%s'; expected a standard code such as 023 or I023\n",
+            sname,cp);
+    *code = 0;
+    *inverted = false;
+  }
 }
 static int fcompare(void const *ap, void const *bp){
   struct ftab const * const a = (struct ftab *)ap;

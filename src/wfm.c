@@ -50,6 +50,13 @@ int demod_wfm(void *arg){
   if(chan->output.channels == 0)
     chan->output.channels = 2; // Default to stereo
   chan->fm.stereo_enable = (chan->output.channels == 2); // note boolean assignment
+  {
+    // The payload type was chosen for the sample rate asked for (the preset's, or a command's),
+    // not the one forced above; choose it for what will be sent
+    int const pt = pt_from_info(Audio_samprate,chan->output.channels,chan->output.encoding);
+    if(pt != -1)
+      chan->output.rtp.type = (uint8_t)pt;
+  }
   chan->squelch.snr_enable = true; // implicitly on
 
   // Make these blocksizes depend on front end sample rate and blocksize

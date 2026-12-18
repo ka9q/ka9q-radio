@@ -99,6 +99,17 @@ char const *Channel_keys[] = {
   "channels",
   "conj",
   "ctcss",
+  "dcs",
+  "dcs0",
+  "dcs1",
+  "dcs2",
+  "dcs3",
+  "dcs4",
+  "dcs5",
+  "dcs6",
+  "dcs7",
+  "dcs8",
+  "dcs9",
   "data",
   "dc-cut",
   "deemph-gain",
@@ -229,8 +240,10 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
   char const * demod_name = config_getstring(table,sname,"demod",NULL);
   if(demod_name){
     int const x = demod_type_from_name(demod_name);
-    if(chan->demod_type >= 0)
+    if(x >= 0)
       chan->demod_type = x;
+    else
+      fprintf(stderr,"[%s] demod = %s unknown, ignored\n",sname,demod_name);
     snprintf(chan->name, sizeof chan->name, "%s %u", demod_name, chan->output.rtp.ssrc);
   }
   chan->use_dns = config_getboolean(table, sname, "dns", chan->use_dns);
@@ -246,7 +259,13 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     }
   }
   assert(chan->output.samprate > 0); // should have been set at least by default
-  chan->output.channels = config_getint(table,sname,"channels",chan->output.channels);
+  {
+    int const channels = config_getint(table,sname,"channels",chan->output.channels);
+    if(channels == 1 || channels == 2)
+      chan->output.channels = channels;
+    else if(channels != chan->output.channels)
+      fprintf(stderr,"[%s] channels = %d ignored, must be 1 or 2\n",sname,channels);
+  }
   if(config_getboolean(table,sname,"mono",false))
     chan->output.channels = 1;
   if(config_getboolean(table,sname,"stereo",false))
@@ -387,6 +406,20 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     else
       chan->fm.tone_freq = tone;
   }
+  {
+    char const *cp = config_getstring(table,sname,"dcs",NULL);
+    if(cp != NULL){
+      int code;
+      bool inverted;
+      if(parse_dcs_code(cp,&code,&inverted)){
+        chan->fm.dcs_code = code;
+        chan->fm.dcs_inverted = inverted;
+      } else {
+        fprintf(stderr,"%s: Invalid DCS code '%s'; expected a standard code such as 023 or I023\n",
+                chan->name,cp);
+      }
+    }
+  }
   chan->output.pacing = config_getboolean(table,sname,"pacing",chan->output.pacing);
   {
     int bitrate = abs(config_getint(table,sname,"bitrate",chan->opus.bitrate));
@@ -488,10 +521,7 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     sin->sin_family = AF_INET;
     sin->sin_addr.s_addr = htonl(make_maddr(data));
     sin->sin_port = htons(DEFAULT_RTP_PORT);
-  } else {
-    fprintf(stderr,"Can't resolve data = %s\n",data);
-    return 0;
-  }
+  } // else resolve_mcast() succeeded and filled in dest_socket
   strlcpy(chan->output.dest_string, data, sizeof chan->output.dest_string);
   // --> Should ensure the channel data stream is distinct from the radiod status port !!
   // Status sent to same data stream group, different port

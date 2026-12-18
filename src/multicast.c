@@ -330,8 +330,10 @@ int resolve_mcast(char const *group, void *group_sock, uint16_t default_port, ch
       }
     }
   }
-  if(message_logged && try == tries){
-    fprintf(stderr, "resolve_mcast getaddrinfo(host=%s, port=%s) failed\n", full_host, port);
+  if(tries != 0 && try == tries){
+    // Every try failed, quickly or not; there are no results to use
+    if(message_logged)
+      fprintf(stderr, "resolve_mcast getaddrinfo(host=%s, port=%s) failed\n", full_host, port);
     return -1;
   }
   if(message_logged) // Don't leave them hanging: report success after failure
@@ -642,12 +644,20 @@ int join_group(int fd, struct sockaddr const * const source, struct sockaddr con
     {
       level = IPPROTO_IP;
       memcpy(&req.gr_group,group,sizeof(struct sockaddr_in));
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
+      // BSD sockaddrs carry their length and MCAST_JOIN_GROUP rejects a zero one.
+      // Addresses we build ourselves (a literal, or hashed from a name) don't have it set
+      ((struct sockaddr_in *)&req.gr_group)->sin_len = sizeof(struct sockaddr_in);
+#endif
     }
     break;
   case AF_INET6:
     {
       level = IPPROTO_IPV6;
       memcpy(&req.gr_group,group,sizeof(struct sockaddr_in6));
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
+      ((struct sockaddr_in6 *)&req.gr_group)->sin6_len = sizeof(struct sockaddr_in6);
+#endif
     }
     break;
   default:
@@ -779,6 +789,10 @@ static int ssm_join_group(int const fd, struct sockaddr const *source, struct so
     };
     memcpy(&gsreq.gsr_source, source, sizeof(struct sockaddr_in6));
     memcpy(&gsreq.gsr_group, group,  sizeof(struct sockaddr_in6));
+#ifdef SIN6_LEN // BSD-derived systems; their sockaddrs carry a length
+    ((struct sockaddr_in6 *)&gsreq.gsr_source)->sin6_len = sizeof(struct sockaddr_in6);
+    ((struct sockaddr_in6 *)&gsreq.gsr_group)->sin6_len = sizeof(struct sockaddr_in6);
+#endif
     if(setsockopt(fd, IPPROTO_IPV6, MCAST_JOIN_SOURCE_GROUP, &gsreq, sizeof gsreq) < 0){
       char name[IFNAMSIZ];
       fprintf(stderr, "join IPv6 group %s source %s on %s (%s) failed: %s\n",

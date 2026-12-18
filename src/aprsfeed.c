@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -126,6 +127,8 @@ int main(int argc,char *argv[]){
     }
   }
 
+  signal(SIGPIPE,SIG_IGN); // So we can reconnect when the server goes away
+
   while(true) {
     // Resolve the APRS network server
     struct addrinfo hints;
@@ -179,7 +182,7 @@ int main(int argc,char *argv[]){
       // error
       fclose(network); network = NULL;
       sleep(600); // 5 minutes;
-      continue;
+      goto retry; // Read_thread is already running
     }
     uint8_t packet[PKTSIZE];
     ssize_t size;
@@ -280,7 +283,7 @@ int main(int argc,char *argv[]){
 	  fprintf(Logfile," Not relaying: Internet relayed packet\n");
 	continue;
       }
-      if(frame.information[0] == '{'){
+      if(frame.information[0] == '}'){ // third-party header; '{' is the user-defined format
 	if(Logfile)
 	  fprintf(Logfile," Not relaying: third party traffic\n");
 	continue;
