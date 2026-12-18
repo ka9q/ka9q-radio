@@ -1571,8 +1571,8 @@ static int close_file(struct session *sp,char const *reason){
 
   if(sp->encoding == OPUS || sp->encoding == OPUS_VOIP)
     end_ogg_opus_stream(sp);
-  else
-    end_wav_stream(sp);
+  else if(!Raw)
+    end_wav_stream(sp); // There's no header to update in --raw
 
   if(Catmode)
     fclose(sp->fp); // Just close stdout
