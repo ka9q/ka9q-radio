@@ -132,7 +132,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;      // Sender's IP address and source port
+  struct sockaddr_storage sender;      // Sender's IP address and source port
 
   char filename[PATH_MAX+10];  // allow room for suffixes
   bool can_seek;               // file is regular; can seek on it
@@ -214,7 +214,7 @@ static void process_data(int);
 static void scan_sessions(void);
 
 static void cleanup(void);
-static int session_file_init(struct session *sp,struct sockaddr const *sender,int64_t timestamp);
+static int session_file_init(struct session *sp,struct sockaddr_storage const *sender,int64_t timestamp);
 static int close_session(struct session **spp);
 static int close_file(struct session *sp,char const *reason);
 static uint8_t *put32_le(uint8_t *out,uint32_t x);
@@ -471,9 +471,9 @@ static void input_loop(){
 static void process_status(int fd){
   // Process status packet, if present
   uint8_t buffer[PKTSIZE];
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   socklen_t socksize = sizeof(sender);
-  ssize_t const length = recvfrom(fd, buffer, sizeof buffer, 0, &sender,&socksize);
+  ssize_t const length = recvfrom(fd, buffer, sizeof buffer, 0, (struct sockaddr *)&sender,&socksize);
   if(length < 0){    // ??
     perror("recvfrom");
     return; // Some sort of error
@@ -585,9 +585,9 @@ static void process_status(int fd){
 static void process_data(int fd){
   // Process data packet, if any
   uint8_t buffer[PKTSIZE];
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   socklen_t socksize = sizeof(sender);
-  ssize_t size = recvfrom(fd,buffer,sizeof(buffer),0,&sender,&socksize);
+  ssize_t size = recvfrom(fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
   if(size <= 0){    // ??
     perror("recvfrom");
     return;
@@ -1168,7 +1168,7 @@ static void cleanup(void){
     Sessions = next_s;
   }
 }
-static int session_file_init(struct session *sp,struct sockaddr const *sender,int64_t timestamp){
+static int session_file_init(struct session *sp,struct sockaddr_storage const *sender,int64_t timestamp){
   if(sp->fp != NULL)
     return 0;
 

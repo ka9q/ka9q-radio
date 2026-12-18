@@ -333,7 +333,7 @@ static void *input(void *arg){
 
   while(true){
     struct rtp_header rtp_hdr;
-    struct sockaddr sender;
+    struct sockaddr_storage sender;
 
     // Wait for traffic to arrive
     fd_set fdset = Fdset_template;
@@ -349,7 +349,7 @@ static void *input(void *arg){
 
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      ssize_t size = recvfrom(Input_fd[fd_index],buffer,sizeof(buffer),0,&sender,&socksize);
+      ssize_t size = recvfrom(Input_fd[fd_index],buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(size == -1){
 	if(errno != EINTR){ // Happens routinely
 	  perror("recvfrom");

@@ -483,7 +483,7 @@ void *statproc(void *arg){
     pthread_setname(name);
   }
 
-  struct sockaddr sock = {0};
+  struct sockaddr_storage sock = {0}; // big enough for an IPv6 address
   char iface[1024] = {0};
   resolve_mcast(mcast_address_text,&sock,DEFAULT_STAT_PORT,iface,sizeof(iface),0);
   int const status_fd = listen_mcast(Source_socket,&sock,iface);

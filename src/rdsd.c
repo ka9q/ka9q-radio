@@ -31,7 +31,7 @@ struct session {
   struct session *prev;       // Linked list pointers
   struct session *next;
 
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   char const *source;
 
   pthread_t thread;
@@ -296,7 +296,7 @@ void *input(void *arg){
     pkt->data = NULL;
     pkt->len = 0;
 
-    struct sockaddr sender;
+    struct sockaddr_storage sender;
     socklen_t socksize = sizeof(sender);
     ssize_t size = recvfrom(Input_fd,&pkt->content,sizeof(pkt->content),0,(struct sockaddr *)&sender,&socksize);
 
@@ -330,7 +330,7 @@ void *input(void *arg){
       assert(sp != NULL);
       // Initialize
       sp->source = formatsock(&sender,false);
-      memcpy(&sp->sender,&sender,sizeof(struct sockaddr));
+      memcpy(&sp->sender,&sender,sizeof(sp->sender));
       sp->rtp_state_out.ssrc = sp->rtp_state_in.ssrc = pkt->rtp.ssrc;
       sp->rtp_state_in.seq = pkt->rtp.seq;
       sp->rtp_state_in.timestamp = pkt->rtp.timestamp;

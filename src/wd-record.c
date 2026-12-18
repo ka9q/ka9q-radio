@@ -202,7 +202,7 @@ struct wav {
 struct session {
   struct session *prev;
   struct session *next;
-  struct sockaddr sender;      // Sender's IP address and source port
+  struct sockaddr_storage sender;      // Sender's IP address and source port
 
   char filename[PATH_MAX];
   bool can_seek;               // file is regular; can seek on it
@@ -340,7 +340,7 @@ static struct sockaddr_storage *Source_socket; // Remains NULL if Source == NULL
 static void closedown(int a);
 static void input_loop(void);
 static void cleanup(void);
-int session_file_init(struct session *sp,struct sockaddr const *sender);
+int session_file_init(struct session *sp,struct sockaddr_storage const *sender);
 static int close_session(struct session **spp);
 static int close_file(struct session *sp);
 static uint8_t *encodeTagString(uint8_t *out,size_t size,const char *string);
@@ -882,7 +882,7 @@ static bool grab_queue_stats(uint32_t *tx_queue_depth,uint32_t *rx_queue_depth,u
   return false;
 }
 
-static void wd_state_machine(struct session * const sp,struct sockaddr const *sender,void *samples,int buffer_size){
+static void wd_state_machine(struct session * const sp,struct sockaddr_storage const *sender,void *samples,int buffer_size){
   if (!wd_mode || NULL == sp){
     return;
   }
@@ -1133,7 +1133,7 @@ static void fix_mode(struct session * const sp){
   }
 }
 
-static void bpsk_state_machine(struct session * const sp,struct sockaddr const *sender,void *samples,int buffer_size,int64_t sender_time){
+static void bpsk_state_machine(struct session * const sp,struct sockaddr_storage const *sender,void *samples,int buffer_size,int64_t sender_time){
   (void)sender;
   if (NULL == sp){
     return;
@@ -1697,7 +1697,7 @@ static void check_stream_skew(int64_t clocktime_ns){
 // Read both data and status from RTP network socket, assemble blocks of samples
 // Doing both in one thread avoids a lot of synchronization problems with the session structure, since both write it
 static void input_loop(){
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   int64_t last_scan_time = 0;
   while(true){
     // Receive status or data
@@ -1713,7 +1713,7 @@ static void input_loop(){
       // Process status packet
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      int length = recvfrom(Status_fd,buffer,sizeof(buffer),0,&sender,&socksize);
+      int length = recvfrom(Status_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(length < 0){    // ??
 	fprintf(stderr,"recvfrom status: %s\n",strerror(errno));
 	goto statdone; // Some sort of error
@@ -1818,7 +1818,7 @@ static void input_loop(){
     if(pfd[0].revents & (POLLIN|POLLPRI)){
       uint8_t buffer[PKTSIZE];
       socklen_t socksize = sizeof(sender);
-      int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,&sender,&socksize);
+      int size = recvfrom(Input_fd,buffer,sizeof(buffer),0,(struct sockaddr *)&sender,&socksize);
       if(size <= 0){    // ??
 	perror("recvfrom");
 	goto datadone; // Some sort of error, quit
@@ -2037,7 +2037,7 @@ static void cleanup(void){
   }
 }
 
-int session_file_init(struct session *sp,struct sockaddr const *sender){
+int session_file_init(struct session *sp,struct sockaddr_storage const *sender){
   if(sp->fp != NULL)
     return 0;
   sp->starting_offset = 0;

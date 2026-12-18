@@ -32,7 +32,7 @@ struct session {
   struct session *next;
   int type;                 // input RTP type (10,11)
 
-  struct sockaddr sender;
+  struct sockaddr_storage sender;
   char const *source;
 
   FILE *pipe;
@@ -213,7 +213,7 @@ int main(int argc,char * const argv[]){
       assert(sp != NULL);
       // Initialize
       sp->source = formatsock(&sender,false);
-      memcpy(&sp->sender,&sender,sizeof(struct sockaddr));
+      memcpy(&sp->sender,&sender,sizeof(sp->sender));
       sp->rtp_state.ssrc = pkt->rtp.ssrc;
       sp->rtp_state.seq = pkt->rtp.seq; // Can cause a spurious drop indication if # pcm pkts != # opus pkts
       sp->rtp_state.timestamp = pkt->rtp.timestamp;
