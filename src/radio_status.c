@@ -440,7 +440,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case RESOLUTION_BW:
       {
 	float const x = fabsf(decode_float(cp,optlen));
-	if(isnan(x) || !isfinite(x))
+	if(isnan(x) || !isfinite(x) || x == chan->spectrum.rbw)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin bw %'.1lf -> %'.1lf Hz\n",chan->name,chan->spectrum.rbw,x);
