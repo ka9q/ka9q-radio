@@ -337,6 +337,7 @@ extern int Verbose;
 extern char const *Channel_keys[]; // Lists of valid keywords in config files
 extern double User_blocktime;
 extern double Blocktime;
+extern bool Unicast_dest;
 extern struct string_table opus_application[];
 extern pthread_mutex_t Channel_list_mutex;
 extern dictionary const *Preset_table;   // Table of presets, usually in /usr/local/share/ka9q-radio/presets.conf, never closed so can be const
