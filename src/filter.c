@@ -1057,7 +1057,7 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
 #if FILTER_DEBUG
   fprintf(stderr,"filter %p low %lf high %lf, center %lf bw/2 %lf kaiser %lf\n", slave, low, high, center, bw2, kaiser_beta);
 #endif
-  float kaiser_window[M];
+  float *kaiser_window = malloc(M * sizeof *kaiser_window);
   make_kaiserf(kaiser_window, M, kaiser_beta);
   normalize_windowf(kaiser_window, M); // probably unnecessary, is normalized below
 
@@ -1065,11 +1065,14 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
   float complex * response = lmalloc(N * sizeof *response);
   assert(response != NULL);
   assert(((uintptr_t)response & 63u) == 0);
-  if(response == NULL)
+  if(response == NULL){
+    FREE(kaiser_window);
     return -1;
+  }
   fftwf_plan fwd_filter_plan = plan_complex(N, response, response, FFTW_FORWARD, true);
   assert(fwd_filter_plan != NULL);
   if(fwd_filter_plan == NULL){
+    FREE(kaiser_window);
     FREE(response);
     return -1;
   }
@@ -1085,6 +1088,7 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
     fprintf(stderr,"response[%d] = %g %c j%g\n", i, crealf(z), signbit(cimagf(z)) ? '-' : '+', fabsf(cimagf(z)));
 #endif
   }
+  FREE(kaiser_window);
   // gain corrections:
   // 1. real inputs require +3dB for half the power in the implicit negative spectrum
   // 2. the windowed sinc has some loss
