@@ -236,7 +236,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	if(isnan(f) || !isfinite(f))
 	  break;
 
-	if(Verbose > 1)
+	if(Verbose > 1 && f != chan->tune.freq)
 	  fprintf(stderr,"%s change freq = %'.3lf Hz\n",chan->name,f);
 
 	set_freq(chan,f); // still call even if freq hasn't changed, to possibly reassert front end tuner control
@@ -450,7 +450,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case BIN_COUNT:
       {
 	int const x = abs(decode_int(cp,optlen));
-	if(x <= 0)
+	if(x <= 0 || x == chan->spectrum.bin_count)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin count %d -> %d\n",chan->name,chan->spectrum.bin_count,x);
