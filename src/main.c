@@ -17,6 +17,9 @@
 #include <sysexits.h>
 #include <strings.h>
 #include <fenv.h>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #include "misc.h"
 #include "radio.h"
@@ -75,6 +78,25 @@ int main(int argc,char *argv[]){
   kernel_init();
 
   setlinebuf(stderr);
+#if defined(__linux__)
+  // Lock radiod's memory so the kernel never migrates it.  Memory compaction
+  // (kcompactd, and the passes kswapd starts after high-order allocation
+  // failures) moves ordinary anonymous pages; when it moves the buffer usbfs is
+  // copying a finished transfer into, the reader thread waits in
+  // migration_entry_wait for the move and the FFT input stalls (20-125 ms, about
+  // hourly on a busy host).  MCL_ONFAULT locks pages only as they are touched:
+  // radiod reserves gigabytes of address space (thread stacks, malloc arenas) it
+  // never uses, and locking all of it up front would pin them.  Locked pages can
+  // still be migrated unless vm.compact_unevictable_allowed=0.
+  // Needs LimitMEMLOCK=infinity (or CAP_IPC_LOCK); on failure, warn and run on.
+#ifndef MCL_ONFAULT
+#define MCL_ONFAULT 4
+#endif
+  if(mlockall(MCL_CURRENT|MCL_FUTURE|MCL_ONFAULT) == 0)
+    fprintf(stderr,"memory locked (mlockall current|future|onfault)\n");
+  else
+    fprintf(stderr,"mlockall failed: %s; memory not locked, it may be migrated (raise LimitMEMLOCK)\n",strerror(errno));
+#endif
   struct timespec start_realtime;
   clock_gettime(CLOCK_MONOTONIC,&start_realtime);
   // Set up program defaults
