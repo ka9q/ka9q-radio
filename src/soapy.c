@@ -139,6 +139,8 @@ static int create_stream(struct sdrstate * const sdr){
   sdr->mtu = SoapySDRDevice_getStreamMTU(sdr->device,sdr->stream);
   if(sdr->mtu == 0)
     sdr->mtu = 16384;
+  // A whole read is converted into the filter input ring, so make room for it
+  sdr->frontend->max_write = (int)sdr->mtu;
   size_t bytes_per_element = 0;
   switch(sdr->sample_format){
   case FORMAT_CS16:

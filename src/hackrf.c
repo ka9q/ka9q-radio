@@ -146,6 +146,12 @@ int hackrf_setup(struct frontend * const frontend,dictionary const * const dicti
     hackrf_exit();
     return -1;
   }
+  // rx_callback() converts a whole transfer into the filter input ring; 2 bytes per complex sample
+#ifdef HACKRF_OPERACAKE_MAX_BOARDS // libhackrf 2022.09.1 or later, which has hackrf_get_transfer_buffer_size()
+  frontend->max_write = (int)(hackrf_get_transfer_buffer_size(sdr->device) / 2);
+#else
+  frontend->max_write = 262144 / 2; // TRANSFER_BUFFER_SIZE in every older libhackrf
+#endif
   double samprate = Default_samprate;
   {
     char const *p = config_getstring(dictionary, section, "samprate", NULL);
