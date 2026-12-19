@@ -315,7 +315,10 @@ static int rx_callback(hackrf_transfer *transfer){
   // Should probably be an exp() here, but it's OK as long as it's small
   float rate_factor = 1.0f/(frontend->samprate * Power_tc);
 
-  float complex * const wptr = frontend->in.input_write_pointer.c;
+  float complex *wptr = frontend->in.input_write_pointer.c;
+  // A transfer can be longer than the filter input ring, so hand over each block as it fills
+  int room = frontend->in.ilen - frontend->in.wcnt; // Samples left in the current block
+  int n = 0;
   for(int i=0; i < sampcount; i++){
     int isamp_i = (int8_t)*dp++;
     int isamp_q = (int8_t)*dp++;
@@ -347,9 +350,15 @@ static int rx_callback(hackrf_transfer *transfer){
 
     // Correct phase
     __imag__ samp = sdr->secphi * cimagf(samp) - sdr->tanphi * crealf(samp);
-    wptr[i] = sdr->scale * samp;
+    wptr[n++] = sdr->scale * samp;
+    if(n == room){
+      write_cfilter(&frontend->in,NULL,n); // Block complete: update write pointer, invoke FFT
+      wptr = frontend->in.input_write_pointer.c;
+      room = frontend->in.ilen;
+      n = 0;
+    }
   }
-  write_cfilter(&frontend->in,NULL,sampcount); // Update write pointer, invoke FFT if block is complete
+  write_cfilter(&frontend->in,NULL,n); // Update write pointer for the rest
 
   // Update every block
   // estimates of DC offset, signal powers and phase error
