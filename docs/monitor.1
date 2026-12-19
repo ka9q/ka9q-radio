@@ -27,6 +27,12 @@ IEEE-754 binary32 big-endian floating point PCM
 and IEEE-754 binary32 little-endian floating point PCM.
 .SH OPTIONS
 .TP
+.B "\-D, \-\-no\-description"
+Start with stream descriptions hidden. Where the repeater database has no
+entry for a stream, monitor otherwise shows the description from the
+stream's status, such as a front end's description or a digital voice
+decoder's talkgroup and talker. The D key toggles this while running.
+.TP
 .B "\-I destination, \-\-input destination"
 Add an input data group. May be repeated; positional destinations are also
 accepted.
@@ -91,7 +97,8 @@ Print version and exit.
 Use up/down to select sessions. m/u mute/unmute the selected session; M/U act
 on all sessions. r resets the selected playout buffer and R resets all
 buffers. + and - changes volume; left/right arrows changes stereo position.
-Uppercase Q exits; lowercase q toggles quiet display. The 'h' key toggles
+Uppercase Q exits; lowercase q toggles quiet display. D toggles stream
+descriptions. The 'h' key toggles
 a help screen.
 .SH NOTES
 A session may not appear until data arrives, particularly when receiver
