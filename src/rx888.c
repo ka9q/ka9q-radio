@@ -671,9 +671,6 @@ static void *proc_rx888(void *arg){
   // probably in STOPPING state
   rx888_stop_rx(sdr);
   return NULL;
-  rx888_stop_rx(sdr);
-  rx888_close(sdr);
-  exit(EX_NOINPUT);
 }
 // Monitor power levels, record new watermarks, adjust AGC if enabled
 // Also perform coarse check on sample rate, compared to system clock
