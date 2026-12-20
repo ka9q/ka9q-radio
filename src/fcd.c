@@ -30,6 +30,7 @@
 #define FCD
 #include <string.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <limits.h>
 #include "hidapi.h"
 #include "fcd.h"
@@ -56,7 +57,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   struct hid_device_info *hid_list,*pp;
   hid_device *phd=NULL;
   int i;
-  int usb1,usb2;
+  unsigned int usb1 = 0,usb2 = 0;
+  bool have_address = false;
   DIR *dir;
   struct dirent *dp;
 
@@ -70,7 +72,7 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
       if(i++ == which){
 	// And it's the one we want
 	phd = hid_open_path(pp->path);
-	sscanf(pp->path,"%x:%x",&usb1,&usb2); // Save USB bus address
+	have_address = sscanf(pp->path,"%x:%x",&usb1,&usb2) == 2; // Save USB bus address
 	break;
       }
     }
@@ -81,6 +83,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   }
   if(sound_name == NULL || size == 0)
     return phd; // Don't look for the name when he doesn't want it
+  if(!have_address)
+    return phd; // Can't tell which sound card is ours without the bus address
 
   // Find corresponding ALSA audio name
   // For each /proc/asound/card?/usbbus, read the bus addresses
@@ -92,7 +96,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   while((dp = readdir(dir)) != NULL){
     char s[PATH_MAX];
     FILE *fp = NULL;
-    int u1,u2,r;
+    unsigned int u1,u2;
+    int r;
 
     if(strncmp(dp->d_name,"card",4) != 0)
       continue; // ignore directory entries not starting with "card"
