@@ -205,7 +205,8 @@ int loadconfig(char const *file){
     size_t sf = 0;
     while ((dp = readdir(dirp)) != NULL && sf < N_SUBFILES) {
       // only consider regular files ending in .conf
-      if(strcmp(".conf",dp->d_name + strlen(dp->d_name) - 5) == 0
+      size_t const len = strlen(dp->d_name);
+      if(len >= 5 && strcmp(".conf",dp->d_name + len - 5) == 0
 	 && fstatat(dfd,dp->d_name,&statbuf,0) == 0
 	 && (statbuf.st_mode & S_IFMT) == S_IFREG)
 	subfiles[sf++] = strdup(dp->d_name);
