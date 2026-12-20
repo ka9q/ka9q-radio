@@ -145,6 +145,10 @@ static int tcompare(void const *ap,void const *bp); // Lookup frequency in sorte
 static uint32_t round2(uint32_t v);
 static char *ensure_suffix(char const *str, char const *suffix);
 
+// qsort() comparison for an array of strings: the elements are pointers to the strings
+static int compare_strings(void const *a,void const *b){
+  return strcmp(*(char * const *)a,*(char * const *)b);
+}
 
 // Load the radiod config file, e.g., /etc/radio/radiod@rx888-ka9q-hf.conf
 // Called from main(), concatenates sections of config file (if in a directory)
@@ -213,7 +217,7 @@ int loadconfig(char const *file){
     }
     // Don't close dirp just yet, would invalidate dfd
     // Config sections can actually be in any order, but just in case one is split across multiple files...
-    qsort(subfiles,sf,sizeof(subfiles[0]),(int (*)(void const *,void const *))strcmp);
+    qsort(subfiles,sf,sizeof(subfiles[0]),compare_strings);
 
     // Concatenate sorted files into temporary copy
     char tempfilename[PATH_MAX];
