@@ -32,7 +32,7 @@ static const float PL_tones[] = {
     199.5f, 203.5f, 206.5f, 210.7f, 218.1f, 225.7f, 229.1f, 233.6f, 241.8f, 250.3f,
     254.1f
 };
-#define NUM_PL_TONES (sizeof(PL_tones) / sizeof(PL_tones[0]))
+#define NUM_PL_TONES ((int)(sizeof(PL_tones) / sizeof(PL_tones[0])))
 
 // 104 Standard DCS octal codes (stored as octal literals, printed with %03o)
 static const uint16_t DCS_codes[] = {
@@ -45,7 +45,7 @@ static const uint16_t DCS_codes[] = {
     0466, 0503, 0506, 0516, 0523, 0526, 0532, 0546, 0565, 0606, 0612, 0624, 0627,
     0631, 0632, 0654, 0662, 0664, 0703, 0712, 0723, 0731, 0732, 0734, 0743, 0754
 };
-#define NUM_DCS_CODES (sizeof(DCS_codes) / sizeof(DCS_codes[0]))
+#define NUM_DCS_CODES ((int)(sizeof(DCS_codes) / sizeof(DCS_codes[0])))
 
 // Shared FFTW buffers & plans (safe to reuse sequentially in monitor's audio loop)
 static fftwf_plan Plan_pl_r2c;
