@@ -539,6 +539,7 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
       sin->sin6_port = htons(DEFAULT_STAT_PORT);
       // should support avahi advertising of IPv6
     }
+    break;
   default:
     break;
   }
