@@ -145,6 +145,10 @@ static int tcompare(void const *ap,void const *bp); // Lookup frequency in sorte
 static uint32_t round2(uint32_t v);
 static char *ensure_suffix(char const *str, char const *suffix);
 
+// qsort() comparison for an array of strings: the elements are pointers to the strings
+static int compare_strings(void const *a,void const *b){
+  return strcmp(*(char * const *)a,*(char * const *)b);
+}
 
 // Load the radiod config file, e.g., /etc/radio/radiod@rx888-ka9q-hf.conf
 // Called from main(), concatenates sections of config file (if in a directory)
@@ -201,7 +205,8 @@ int loadconfig(char const *file){
     size_t sf = 0;
     while ((dp = readdir(dirp)) != NULL && sf < N_SUBFILES) {
       // only consider regular files ending in .conf
-      if(strcmp(".conf",dp->d_name + strlen(dp->d_name) - 5) == 0
+      size_t const len = strlen(dp->d_name);
+      if(len >= 5 && strcmp(".conf",dp->d_name + len - 5) == 0
 	 && fstatat(dfd,dp->d_name,&statbuf,0) == 0
 	 && (statbuf.st_mode & S_IFMT) == S_IFREG)
 	subfiles[sf++] = strdup(dp->d_name);
@@ -213,7 +218,7 @@ int loadconfig(char const *file){
     }
     // Don't close dirp just yet, would invalidate dfd
     // Config sections can actually be in any order, but just in case one is split across multiple files...
-    qsort(subfiles,sf,sizeof(subfiles[0]),(int (*)(void const *,void const *))strcmp);
+    qsort(subfiles,sf,sizeof(subfiles[0]),compare_strings);
 
     // Concatenate sorted files into temporary copy
     char tempfilename[PATH_MAX];
