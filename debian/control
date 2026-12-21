@@ -86,6 +86,15 @@ Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: Command-line tools for ka9q-radio
  Shell command line tools for interacting with ka9q-radio over the net
 
+Package: ka9q-radio-dev
+Section: libdevel
+Architecture: any
+Depends: ${misc:Depends}, libbsd-dev, libfftw3-dev, libiniparser-dev, libopus-dev
+Description: Headers and static libraries for clients of ka9q-radio
+ For building programs outside the ka9q-radio source that send commands to
+ radiod and receive its status and RTP streams. Includes a pkg-config file;
+ "pkg-config --cflags --libs ka9q-radio" says how to compile and link.
+
 Package: ka9q-radio-airspy
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
