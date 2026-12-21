@@ -224,7 +224,7 @@ int loadconfig(char const *file){
       closedir(dirp);
       return -1;
     }
-    FILE *tfp = fdopen(tfd,"rw+");
+    FILE *tfp = fdopen(tfd,"w+");
     if(tfp == NULL){
       fprintf(stderr,"Can't create temporary file %s: %s\n",tempfilename,strerror(errno));
       close(tfd);
