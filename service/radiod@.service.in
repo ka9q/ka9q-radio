@@ -13,6 +13,9 @@ User=radio
 Group=radio
 Type=simple
 Nice=-10
+# radiod locks its memory (mlockall MCL_ONFAULT) so compaction can't migrate
+# its USB buffers; the lock's accounting counts whole mappings, so no cap.
+LimitMEMLOCK=infinity
 SupplementaryGroups=plugdev radio users
 CapabilityBoundingSet=CAP_SYS_NICE CAP_NET_ADMIN
 AmbientCapabilities=CAP_SYS_NICE CAP_NET_ADMIN

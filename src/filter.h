@@ -99,6 +99,7 @@ struct filter_out {
   fftwf_plan rev_plan;               // IFFT (frequency -> time)
   unsigned next_jobnum;
   unsigned block_drops;          // Lost frequency domain blocks, e.g., from late scheduling of slave thread
+  unsigned blocks_skipped;       // Blocks jumped over, with no output, by the last execute_filter_output() call
   int rcnt;                 // Samples read from output buffer
   uint64_t sample_index;     // input sample index at start of buffer
   bool beam;                 // Use complex weights alpha and beta
@@ -110,6 +111,7 @@ struct filter_out {
 };
 
 int create_filter_input(struct filter_in *,int const L,int const M, enum filtertype const in_type, int nd);
+int create_filter_input_ring(struct filter_in *,int const L,int const M, enum filtertype const in_type, int nd, int max_write);
 int create_filter_output(struct filter_out * restrict slave,struct filter_in * restrict master,int olen, enum filtertype out_type);
 int execute_filter_input(struct filter_in *);
 int execute_filter_output(struct filter_out * ,int);

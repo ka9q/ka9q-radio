@@ -2383,8 +2383,8 @@ static int close_file(struct session *sp){
 
   if(sp->encoding == OPUS)
     end_ogg_opus_stream(sp);
-  else
-    end_wav_stream(sp);
+  else if(!Raw || wd_mode)
+    end_wav_stream(sp); // There's no header to update in --raw, except that wd mode always writes one
 
   if(Verbose){
     fprintf(stderr,"%s closing '%s' %'.1f sec\n",

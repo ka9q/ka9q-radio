@@ -173,7 +173,7 @@ struct session {
   uint64_t current_segment_samples; // total samples in this segment without skips in timestamp
   uint64_t samples_written;
   uint64_t total_file_samples;
-  uint64_t samples_remaining;   // Samples remaining before file is closed; 0 means indefinite
+  int64_t samples_remaining;    // Samples remaining before file is closed; goes negative when a whole Opus packet passes the limit
   int64_t file_time;
   bool complete;
 };
@@ -834,6 +834,8 @@ static uint8_t OpusSilence20[] = {0xf8,0xff,0xfe}; // 20 ms Silence
 static uint8_t OpusSilence40[] = {0xf9,0xff,0xfe,0xff,0xfe}; // 40 ms Silence (2x 20 ms silence frames)
 static uint8_t OpusSilence60[] = {0xfb,0x03,0xff,0xfe,0xff,0xfe,0xff,0xfe}; // 60 ms Silence (3 x 20ms silence frames)
 
+// Returns number of samples emitted, which can be more than asked for if that's not a multiple of 2.5 ms
+// Caller updates the RTP timestamp and file sample counts
 static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
   if(sp == NULL || sp->fp == NULL || (sp->encoding != OPUS && sp->encoding != OPUS_VOIP))
     return -1;
@@ -844,6 +846,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
   ogg_packet oggPacket = { 0 }; // b_o_s and e_o_s are 0
   int samples_since_flush = 0;
   int plc_samples_generated = 0;
+  int emitted = 0;
   uint8_t buffer[128] = {0}; // much longer than needed
   int length = 0;
   while(samples > 0){
@@ -932,10 +935,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
     (void)ret;
     assert(ret == 0);
 
-    sp->rtp_state.timestamp += chunk; // also ready for next
-    sp->total_file_samples += chunk;
-    sp->samples_written += chunk;
-    sp->samples_remaining -= chunk;
+    emitted += chunk;
     samples -= chunk;
     samples_since_flush += chunk;
     if(Flushmode || samples_since_flush >= OPUS_SAMPRATE){
@@ -944,7 +944,7 @@ static int emit_opus_silence(struct session * const sp,int samples,bool plc_ok){
       ogg_flush(sp);
     }
   }
-  return 0;
+  return emitted;
 }
 
 
@@ -989,7 +989,7 @@ static int send_opus_queue(struct session * const sp,bool const flush){
     if(jump > 0){
       // Timestamp jumped since last frame
       // Catch up by emitting silence padding
-      if((uint64_t)jump > sp->samples_remaining)
+      if(jump > sp->samples_remaining)
 	jump = (int32_t)sp->samples_remaining; // can't overflow in conversion
 
       if(Verbose > 2 || (Verbose > 1  && flush))
@@ -999,7 +999,7 @@ static int send_opus_queue(struct session * const sp,bool const flush){
       // to indicate an actual packet loss. Don't send a PLC if the sender had merely
       // paused due to DTX or a squelch closure, that causes annoying artifacts
       bool const plc_ok = (qp->rtp.seq != sp->rtp_state.seq);
-      emit_opus_silence(sp,jump,plc_ok); // Might emit more if not on a frame boundary
+      jump = emit_opus_silence(sp,jump,plc_ok); // Might emit more if not on a frame boundary
       sp->current_segment_samples = 0; // gap resets
       sp->rtp_state.timestamp += jump; // also ready for next
       sp->total_file_samples += jump;
@@ -1099,7 +1099,7 @@ static int send_wav_queue(struct session * const sp,bool flush){
     if(jump > 0){
       // Timestamp jumped since last frame
       // Catch up by emitting silence padding
-      if((uint64_t)jump > sp->samples_remaining) // confirmed positive
+      if(jump > sp->samples_remaining)
 	jump = (int32_t)sp->samples_remaining; // Can't overflow
       assert(jump > 0); // already checked sp->samples_remaining above
       if(Verbose > 2 || (Verbose > 1  && flush))
@@ -1125,7 +1125,7 @@ static int send_wav_queue(struct session * const sp,bool flush){
     // end of timestamp jump catch-up, send actual packets on queue
     size_t const avail_frames = qp->size / framesize;  // One PCM frame per sample time
     size_t frames = avail_frames;
-    if(frames > sp->samples_remaining)
+    if((int64_t)frames > sp->samples_remaining) // confirmed positive
       frames = sp->samples_remaining;
 
     if(frames <= 0)
@@ -1310,7 +1310,8 @@ static int session_file_init(struct session *sp,struct sockaddr_storage const *s
       }
       intmax_t const offset = llrint((double)sp->samprate * skip_ns * 1e-9); // Samples to skip
       sp->samples_remaining = llrint(Max_length * sp->samprate) - offset;
-    }
+    } else
+      sp->samples_remaining = llrint(Max_length * sp->samprate);
   }
   char filename[PATH_MAX] = {0}; // file pathname except for suffix. Must clear so strlen(filename) will always work
 
@@ -1571,8 +1572,8 @@ static int close_file(struct session *sp,char const *reason){
 
   if(sp->encoding == OPUS || sp->encoding == OPUS_VOIP)
     end_ogg_opus_stream(sp);
-  else
-    end_wav_stream(sp);
+  else if(!Raw)
+    end_wav_stream(sp); // There's no header to update in --raw
 
   if(Catmode)
     fclose(sp->fp); // Just close stdout

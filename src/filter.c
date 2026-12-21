@@ -30,6 +30,7 @@
 #endif
 #include "misc.h"
 #include "sched.h"
+#include "timing.h"
 #include "filter.h"
 #include "window.h"
 #include "config_paths.h"
@@ -61,8 +62,82 @@ struct fft_job {
   float complex *output;
   size_t input_dropsize;      // byte counts to drop from cache when FFT finishes
   bool terminate; // set to tell fft thread to quit
+  uint64_t start; // stream position of first input sample, for the lateness check
 };
 #define NTHREADS_MAX 20  // More than I'll ever need
+
+// Did the FFT read its input before the front end overwrote it?
+// Nothing stops the input ring from lapping a slow FFT: the job queue has no limit and the writer never looks.
+// The FFT then transforms newer samples under an old block number. Every channel gets a full-strength but wrong
+// block, and block_drops, which only watches the output side, stays at zero.
+// Counts only; the block is still used as before.
+// One front end per process, so one set of counters, kept out of struct filter_in to leave the plugins' view of it alone.
+static struct {
+  struct filter_in *f;          // the front end's filter (nd > 1)
+  _Atomic uint64_t written;     // stream position just past the last sample handed over
+  uint64_t start;               // stream position of the next job's input; front end thread only
+  // The rest belongs to the FFT threads, under mutex
+  pthread_mutex_t mutex;
+  uint64_t total;               // blocks overwritten since start
+  unsigned run;                 // in the current episode
+  double run_lag, minute_lag;   // worst lag, seconds
+  uint64_t minute_jobs, minute_bad;
+  int64_t run_start, minute_start; // gps_time_ns
+} Late = { .mutex = PTHREAD_MUTEX_INITIALIZER };
+
+static void late_init(struct filter_in *f){
+  Late.f = NULL;
+  Late.start = 0;
+  atomic_store(&Late.written,(uint64_t)f->impulse_length - 1); // create_filter_input() starts writing here
+  Late.f = f;
+}
+static void late_wrote(struct filter_in const *f,int size){
+  if(f == Late.f)
+    atomic_fetch_add_explicit(&Late.written,size,memory_order_release);
+}
+// Call when the FFT has finished with its input
+static void late_check(struct filter_in const *f,uint64_t start){
+  if(f != Late.f)
+    return;
+  size_t const item = f->in_type == REAL ? sizeof(float) : sizeof(float complex);
+  uint64_t const ring = f->input_buffer_size / item;
+  uint64_t const written = atomic_load_explicit(&Late.written,memory_order_acquire);
+  // Samples not yet handed over may already be in the ring, so this can miss a marginal case by one transfer
+  bool const bad = written > start + ring;
+  double const lag = ((double)written - (double)(start + f->points)) / f->ilen; // in blocks
+  int64_t const now = gps_time_ns();
+  pthread_mutex_lock(&Late.mutex);
+  if(Late.minute_start == 0)
+    Late.minute_start = now;
+  Late.minute_jobs++;
+  if(lag > Late.minute_lag)
+    Late.minute_lag = lag;
+  if(bad){
+    if(Late.run++ == 0){
+      Late.run_start = now;
+      Late.run_lag = 0;
+    }
+    if(lag > Late.run_lag)
+      Late.run_lag = lag;
+    Late.total++;
+    Late.minute_bad++;
+  }
+  double const limit = (double)(ring - f->points) / f->ilen;
+  // Say it when the FFT has caught up, not while it is behind, unless that takes very long
+  if(Late.run != 0 && (!bad || now > Late.run_start + 10 * BILLION)){
+    fprintf(stderr,"FFT LATE: %u input blocks overwritten before the FFT read them, over %.2lf s from GPS time %lld ns; worst lag %.1lf blocks, limit %.1lf; total %llu\n",
+	    Late.run,(now - Late.run_start) * 1e-9,(long long)Late.run_start,Late.run_lag,limit,(unsigned long long)Late.total);
+    Late.run = 0;
+  }
+  if(!bad && now >= Late.minute_start + 60 * BILLION){
+    fprintf(stderr,"FFT margin: worst lag %.2lf of %.1lf blocks in %llu blocks; overwritten +%llu, total %llu\n",
+	    Late.minute_lag,limit,(unsigned long long)Late.minute_jobs,(unsigned long long)Late.minute_bad,(unsigned long long)Late.total);
+    Late.minute_start = now;
+    Late.minute_lag = 0;
+    Late.minute_jobs = Late.minute_bad = 0;
+  }
+  pthread_mutex_unlock(&Late.mutex);
+}
 struct fft {
   pthread_mutex_t queue_mutex; // protects job_queue
   pthread_cond_t queue_cond;   // signaled when job put on job_queue
@@ -214,6 +289,14 @@ void destroy_plan(fftwf_plan *plan){
 // in_type = REAL, COMPLEX
 // nd = ring buffer depth. 1 implies synchronous use, the same thread writes the input and reads the output
 int create_filter_input(struct filter_in *master,int const L,int const M, enum filtertype const in_type, int const nd){
+  return create_filter_input_ring(master,L,M,in_type,nd,0);
+}
+// Same, but with room in the time domain input ring for a single write of up to max_write samples,
+// e.g., a whole USB transfer converted in place at input_write_pointer before write_cfilter() is called
+// Up to nd-1 FFT jobs may still be reading N samples each behind input_read_pointer, and the M-1 overlap
+// and a partial block (wcnt < L) sit ahead of it. nd * N samples covers all that with little left over
+// for the write itself, so max_write is added on top. 0 gives the old nd * N ring
+int create_filter_input_ring(struct filter_in *master,int const L,int const M, enum filtertype const in_type, int const nd, int const max_write){
   assert(master != NULL);
   assert(master != (void *)-1);
   assert(nd > 0 && nd <= MAX_ND);
@@ -221,12 +304,18 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     return -1;
   if(master == NULL)
     return -1;
-  if(master->init && master->ilen == L && master->impulse_length == M && in_type == master->in_type && nd == master->nd)
-    return 0; // nothing changed
-
+  assert(max_write >= 0);
+  if(max_write < 0)
+    return -1;
   assert(L > 0);
   assert(M > 0);
   int const N = L + M - 1;
+  size_t const ring = (size_t)nd * N + max_write; // Samples in input ring, before rounding up to whole pages
+  size_t const ring_bytes = ring * (in_type == REAL ? sizeof(float) : sizeof(float complex));
+  if(master->init && master->ilen == L && master->impulse_length == M && in_type == master->in_type && nd == master->nd
+     && master->input_buffer_size >= ring_bytes)
+    return 0; // nothing changed
+
   int const bins = (in_type == COMPLEX) ? N : (N/2 + 1);
   if(bins < 2)
     return -1; // Unreasonably small - will segfault. Can happen if sample rate is garbled
@@ -274,7 +363,7 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     master->in_type = COMPLEX;
     // Allocate input_buffer_size bytes immediately followed by its mirror
     mirror_free(&master->input_buffer, master->input_buffer_size); // no op if input_buffer is already NULL
-    master->input_buffer = mirror_alloc(&master->input_buffer_size, master->nd * N * sizeof(float complex));
+    master->input_buffer = mirror_alloc(&master->input_buffer_size, ring_bytes);
     assert(master->input_buffer != NULL && master->input_buffer_size != 0);
     memset(master->input_buffer,0, master->input_buffer_size);
     master->input_read_pointer.c = master->input_buffer;              // FFT starts reading here
@@ -288,7 +377,7 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
   case REAL:
     master->in_type = REAL;
     mirror_free(&master->input_buffer, master->input_buffer_size);
-    master->input_buffer = mirror_alloc(&master->input_buffer_size, master->nd * N * sizeof(float));
+    master->input_buffer = mirror_alloc(&master->input_buffer_size, ring_bytes);
     assert(master->input_buffer != NULL && master->input_buffer_size != 0);
     memset(master->input_buffer,0, master->input_buffer_size);
     master->input_read_pointer.r = master->input_buffer;
@@ -300,6 +389,8 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     assert(master->fwd_plan != NULL);
     break;
   }
+  if(nd > 1)
+    late_init(master);
   realtime(old_prio);
   return 0;
 }
@@ -444,7 +535,7 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
 
     for(int nn = slave->points + step; nn < master->ilen + master->impulse_length - 1; nn += step){
       if(goodchoice(nn)){
-	int nell = nn * ell / slave->points;
+	int nell = (int)((int64_t)nn * ell / slave->points); // nn * ell exceeds INT_MAX for outputs above ~2.3 MHz at 20 ms blocks
 	int nm = nn - nell + 1;
 	fprintf(stderr,"create_filter_output: N=%d is not an efficient blocksize for FFTW3.",slave->points);
 	fprintf(stderr," Next good choice is N = %d (L=%d, M=%d); set samprate = %d * blockrate\n",nn,nell,nm,nell);
@@ -453,7 +544,23 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
     }
   }
  done:;
-  slave->next_jobnum = master->next_jobnum;
+  // Start with the block after the newest one the FFT workers have finished, not with
+  // master->next_jobnum. next_jobnum is the next block the input thread will *submit*;
+  // when the FFT workers fall behind (e.g., a loaded Pi 5 with an RX888) the job queue
+  // grows without limit, and a new output starting at next_jobnum blocked in
+  // execute_filter_output() until the whole backlog drained - minutes after a day of
+  // uptime - so a newly created channel never answered its first command or sent RTP,
+  // while channels that already existed kept working.
+  // Every completed_jobs[] entry is UINT_MAX at startup, so this still yields job 0 then.
+  {
+    uint32_t newest = atomic_load_explicit(&master->completed_jobs[0], memory_order_acquire);
+    for(int i=1; i < master->nd; i++){
+      uint32_t const j = atomic_load_explicit(&master->completed_jobs[i], memory_order_acquire);
+      if((int)(j - newest) > 0)
+	newest = j;
+    }
+    slave->next_jobnum = newest + 1;
+  }
   return 0;
 }
 // Assist with choosing good blocksizes for FFTW3
@@ -552,6 +659,7 @@ void *run_fft(void *p){
       default:
 	break;
       }
+      late_check(f,job->start);
     }
     drop_cache(job->input,job->input_dropsize);
     // Apply notches, if any
@@ -566,7 +674,7 @@ void *run_fft(void *p){
 #if defined(__linux__) && defined(SYS_futex)
     uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
     uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
 #else
     // Use conventional posix condition variable and mutex
     pthread_mutex_lock(&f->filter_mutex);
@@ -630,7 +738,7 @@ int execute_filter_input(struct filter_in * const f){
 #if defined(__linux__) && defined(SYS_futex)
     uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
     uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
 #else
     pthread_mutex_lock(&f->filter_mutex);
     pthread_cond_broadcast(&f->filter_cond);
@@ -651,6 +759,10 @@ int execute_filter_input(struct filter_in * const f){
   f->samples_by_job[in] = f->sample_index;
   f->sample_index += f->ilen;
   job->terminate = false;
+  if(f == Late.f){
+    job->start = Late.start;
+    Late.start += f->ilen;
+  }
   // Set up the job and next input buffer
   // We're assuming that the time-domain pointers we're passing to the FFT are always aligned the same
   // as we increment the FFT pointer by f->ilen (L) modulo the mirror buffer size.
@@ -703,6 +815,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   assert(slave != NULL);
   if(slave == NULL)
     return -1;
+  slave->blocks_skipped = 0; // ahead of every return, so a stale skip is never applied twice
   // We do have to modify the master's data structure, notably mutex locks
   // So the dereferenced pointer can't be const
   struct filter_in * restrict const master = slave->master;
@@ -731,7 +844,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
       curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire);
       if((int)(curjob - slave->next_jobnum) >= 0)
 	break; // it's ready, or we've fallen behind
-      int const ret = syscall(SYS_futex, &master->completion_counter, FUTEX_WAIT_BITSET, notification, NULL, NULL, slave->futex_mask);
+      int const ret = syscall(SYS_futex, &master->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAIT_BITSET, notification, NULL, NULL, slave->futex_mask);
       (void)ret;
       assert(ret == 0 || errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT);
     }
@@ -751,6 +864,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
       // Too far behind, just reset and continue with what's there
       // I suppose I could look for the oldest available block
       slave->block_drops += blocks_behind; // there's a minor race here that might undercount the dropped blocks, but no big deal
+      slave->blocks_skipped = blocks_behind; // no output for these; the caller must advance its timestamps by them
       slave->next_jobnum = curjob;
     } else if(blocks_behind >= (int)master->nd){
       // the fft writer has lapped the ring buffer. Return a block of zeros and count a drop
@@ -1057,7 +1171,7 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
 #if FILTER_DEBUG
   fprintf(stderr,"filter %p low %lf high %lf, center %lf bw/2 %lf kaiser %lf\n", slave, low, high, center, bw2, kaiser_beta);
 #endif
-  float kaiser_window[M];
+  float *kaiser_window = malloc(M * sizeof *kaiser_window);
   make_kaiserf(kaiser_window, M, kaiser_beta);
   normalize_windowf(kaiser_window, M); // probably unnecessary, is normalized below
 
@@ -1065,11 +1179,14 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
   float complex * response = lmalloc(N * sizeof *response);
   assert(response != NULL);
   assert(((uintptr_t)response & 63u) == 0);
-  if(response == NULL)
+  if(response == NULL){
+    FREE(kaiser_window);
     return -1;
+  }
   fftwf_plan fwd_filter_plan = plan_complex(N, response, response, FFTW_FORWARD, true);
   assert(fwd_filter_plan != NULL);
   if(fwd_filter_plan == NULL){
+    FREE(kaiser_window);
     FREE(response);
     return -1;
   }
@@ -1085,6 +1202,7 @@ int set_filter(struct filter_out * const slave,float low,float high,float const 
     fprintf(stderr,"response[%d] = %g %c j%g\n", i, crealf(z), signbit(cimagf(z)) ? '-' : '+', fabsf(cimagf(z)));
 #endif
   }
+  FREE(kaiser_window);
   // gain corrections:
   // 1. real inputs require +3dB for half the power in the implicit negative spectrum
   // 2. the windowed sinc has some loss
@@ -1171,6 +1289,7 @@ int write_cfilter(struct filter_in *f, float complex const *buffer,int const siz
   f->input_write_pointer.c += size;
   mirror_wrap((void *)&f->input_write_pointer.c, f->input_buffer, f->input_buffer_size);
   f->wcnt += size;
+  late_wrote(f,size);
   bool executed = false;
   while(f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
@@ -1193,6 +1312,7 @@ int write_rfilter(struct filter_in *f, float const *buffer,int const size){
   f->input_write_pointer.r += size;
   mirror_wrap((void *)&f->input_write_pointer.r, f->input_buffer, f->input_buffer_size);
   f->wcnt += size;
+  late_wrote(f,size);
   bool executed = false;
   while(f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
@@ -1207,6 +1327,7 @@ int put_cfilter(struct filter_in * restrict const f,float complex const s){ // C
   assert((void *)(f->input_write_pointer.c) < f->input_buffer + f->input_buffer_size);
   *f->input_write_pointer.c++ = s;
   mirror_wrap((void *)&f->input_write_pointer.c, f->input_buffer,f->input_buffer_size);
+  late_wrote(f,1);
   if(++f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
     execute_filter_input(f);
@@ -1220,6 +1341,7 @@ int put_rfilter(struct filter_in * restrict const f,float const s){
   assert((void *)(f->input_write_pointer.r) < f->input_buffer + f->input_buffer_size);
   *f->input_write_pointer.r++ = s;
   mirror_wrap((void *)&f->input_write_pointer.r, f->input_buffer,f->input_buffer_size);
+  late_wrote(f,1);
   if(++f->wcnt >= f->ilen){
     f->wcnt -= f->ilen;
     execute_filter_input(f);

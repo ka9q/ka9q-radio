@@ -142,6 +142,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
   chan_t const old = *chan; // Copy old channel status to detect changes at end of parsing
   chan->lifetime = chan->lifestart; // restart self-destruct timer
   chan->status.packets_in++;
+  bool sweep_touched = false; // a sweep tag or a preset in this packet: check the sweep once at the end
 
   // First pass to execute any PRESET command first
   uint8_t const *cp = buffer;
@@ -172,6 +173,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	if(p!= NULL)
 	  strlcpy(chan->preset, p, sizeof chan->preset); // deprecated, will go away
 	int const r = loadpreset(chan,Preset_table,p);
+	sweep_touched = true; // a preset may set sweep keys or change the demod
 	if(Verbose > 1){
 	  if(r == 0)
 	    fprintf(stderr,"%s loadpreset(%s)\n",chan->name,p);
@@ -220,7 +222,10 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	if(chan->demod_type == SPECT_DEMOD || chan->demod_type == SPECT2_DEMOD)
 	  break; // Output samprate is automatically calculated, if used at all
 	int const new_sample_rate = round_samprate(decode_int(cp,optlen)); // Force to multiple of block rate
-	if(new_sample_rate <= 0)
+	// Also refuse rates above the front end's own sample rate, which can't carry any more signal.
+	// The filter sizes grow with the rate, and set_filter() puts an M-float Kaiser window on the
+	// demod thread's stack: 2 GHz (M ~ 10 million) ran far off the stack and crashed radiod
+	if(new_sample_rate <= 0 || new_sample_rate > chan->frontend->samprate)
 	  break; // invalid; anything over INT_MAX comes out negative
 	if(Verbose)
 	  fprintf(stderr,"%s change samprate %'u -> %'u\n",chan->name,chan->output.samprate,new_sample_rate);
@@ -233,7 +238,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	if(isnan(f) || !isfinite(f))
 	  break;
 
-	if(Verbose > 1)
+	if(Verbose > 1 && f != chan->tune.freq)
 	  fprintf(stderr,"%s change freq = %'.3lf Hz\n",chan->name,f);
 
 	set_freq(chan,f); // still call even if freq hasn't changed, to possibly reassert front end tuner control
@@ -258,35 +263,16 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       }
       break;
     case SWEEP_RATE: // Hz/s
-      {
-	double const f = decode_double(cp,optlen);
-	if(isnan(f) || !isfinite(f))
-	  break;
-	chan->tune.sweep_rate = f;
-      }
-      break;
     case SWEEP_DURATION: // sec
-      {
-	double const f = decode_double(cp,optlen);
-	if(isnan(f) || !isfinite(f))
-	  break;
-	chan->tune.sweep_duration = f;
-      }
-      break;
     case SWEEP_PERIOD: // sec
-      {
-	double const f = decode_double(cp,optlen);
-	if(isnan(f) || !isfinite(f))
-	  break;
-	chan->tune.sweep_period = f;
-      }
-      break;
     case SWEEP_START: // sec
       {
-	double const f = decode_double(cp,optlen);
-	if(isnan(f) || !isfinite(f))
-	  break;
-	chan->tune.sweep_start = f;
+	// Stored as commanded; downconvert() picks them up at the next block start (this is the channel's thread)
+	struct sweep_params sp = chan_sweep(chan);
+	if(decode_sweep_command(&sp,type,cp,optlen)){
+	  set_chan_sweep(chan,&sp);
+	  sweep_touched = true;
+	}
       }
       break;
     case LOW_EDGE: // Hz
@@ -437,7 +423,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case RESOLUTION_BW:
       {
 	float const x = fabsf(decode_float(cp,optlen));
-	if(isnan(x) || !isfinite(x))
+	if(isnan(x) || !isfinite(x) || x == chan->spectrum.rbw)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin bw %'.1lf -> %'.1lf Hz\n",chan->name,chan->spectrum.rbw,x);
@@ -447,7 +433,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case BIN_COUNT:
       {
 	int const x = abs(decode_int(cp,optlen));
-	if(x <= 0)
+	if(x <= 0 || x == chan->spectrum.bin_count)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin count %d -> %d\n",chan->name,chan->spectrum.bin_count,x);
@@ -608,6 +594,10 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     }
     cp += optlen;
   }
+  // Run-time channels get the same sweep check as configured ones, once per packet, before any restart:
+  // it refuses a sweep on a non-linear demod (fm, wfm and spectrum also call downconvert()) and a steep ramp
+  if(sweep_touched || chan->demod_type != old.demod_type || chan->output.samprate != old.output.samprate)
+    check_sweep(chan);
   // Look for sample rate or demod type changes that require a channel restart
   bool restart_needed = false;
   if(chan->output.samprate != old.output.samprate){
@@ -621,8 +611,12 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	      demod_name_from_type(old.demod_type),old.demod_type,demod_name_from_type(chan->demod_type),chan->demod_type);
     restart_needed = true;
   }
-  if(restart_needed && Verbose > 1)
-    fprintf(stderr,"%s restart needed\n",chan->name);
+  if(restart_needed){
+    chan->sweep.ran = false; // the restarted demod has run no block yet: report the commanded sweep
+    chan->sweep.mixed = false; // and has no mixed block for a wrap correction to follow
+    if(Verbose > 1)
+      fprintf(stderr,"%s restart needed\n",chan->name);
+  }
   // Look for filter changes that require resetting them
   bool new_filters_needed = false;
   if(chan->filter.min_IF != old.filter.min_IF || chan->filter.max_IF != old.filter.max_IF || chan->filter.kaiser_beta != old.filter.kaiser_beta)
@@ -879,8 +873,8 @@ static unsigned long encode_radio_status(struct frontend const * const frontend,
 	encode_float(&bp,SPECTRUM_STEP, chan->spectrum.step);
 	encode_byte_data(chan,bins);
 	encode_string(&bp,BIN_BYTE_DATA,bins,chan->spectrum.bin_count);
-	free(bins);
       }
+      FREE(bins); // here, not just above, or it leaked whenever base or step wasn't finite
     }
     break;
   default:
@@ -910,15 +904,16 @@ static unsigned long encode_radio_status(struct frontend const * const frontend,
       encode_bool(&bp,OPUS_DTX,chan->opus.dtx);
     }
     encode_float(&bp,HEADROOM,voltage2dB(chan->output.headroom)); // amplitude -> dB
-    // Doppler info
-    if(chan->tune.sweep_rate != 0)
-      encode_double(&bp, SWEEP_RATE, chan->tune.sweep_rate); // Hz/s
-    if(chan->tune.sweep_duration != 0)
-      encode_double(&bp, SWEEP_DURATION, chan->tune.sweep_duration); // sec
-    if(chan->tune.sweep_period != 0)
-      encode_double(&bp, SWEEP_PERIOD, chan->tune.sweep_period); // sec
-    if(chan->tune.sweep_start != 0)
-      encode_double(&bp, SWEEP_START, chan->tune.sweep_start); // sec
+    // Sweep: all four on a linear channel (zeros included) and the epoch of the latest block's sweep while one
+    // is in force; elsewhere only nonzero values, as before. The four are the values in force for that block
+    // (chan->sweep.now), so a packet never pairs a commanded value with an in-force epoch.
+    // Loop-order invariant: this runs on the channel's own thread, in response(), which handle_commands()
+    // calls at the top of each demod loop pass, i.e. after downconvert() ran the block that took any
+    // command decoded on the previous pass. That thread is the only writer of tune.sweep_* and chan->sweep
+    {
+      struct sweep_params const sp = chan_sweep(chan);
+      encode_sweep_status(&bp,&sp,&chan->sweep,chan->demod_type == LINEAR_DEMOD);
+    }
 
     // Source address we're using to send data
     // Get the local socket for the output stream

@@ -94,6 +94,15 @@ struct sdrstate {
   unsigned int reqsize;    // Request size in number of packets
   unsigned long success_count;  // Number of successful transfers
   unsigned long failure_count;  // Number of failed transfers
+  unsigned long short_count;    // completed transfers that delivered fewer bytes than requested
+  uint64_t zero_filled;         // zeros written in place of samples failed or short transfers lost
+  unsigned long last_success_count, last_failure_count, last_short_count; // at the last rate line
+  uint64_t last_zero_filled;    // at the last rate line
+  bool fx3_stats;               // firmware answers GETSTATS (W1EUJ/ringof 2.3+; SDDC 2.2 does not)
+  bool fx3_stats_init;          // a baseline GETSTATS read has been taken since streaming began
+  uint32_t last_pib_errors, last_stream_faults, last_boot_count; // at the last rate line
+  uint32_t last_dma_count;      // FX3 DMA buffer count (GETSTATS bytes 0-3) at the last rate line
+  int64_t last_dma_time;        // GPS ns of that read
 
   // RF Hardware
   float high_threshold;
@@ -163,7 +172,9 @@ static float val2gain(int g);
 static int gain2val(float gain);
 static void *proc_rx888(void *arg);
 static void *agc_rx888(void *arg);
-
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *dma_count,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count);
+// Samples in one FX3 DMA buffer: 16 KiB of 16-bit samples (W1EUJ/ringof firmware).
+#define FX3_DMA_BUFFER_SAMPLES 8192
 static double rx888_set_tuner_frequency(struct sdrstate *sdr,double frequency);
 // Read one Si5351 register over I2C (reg# is silicon-defined → version-proof).
 static inline int si5351_read(struct sdrstate *sdr, uint8_t reg, uint8_t *val){
@@ -271,7 +282,7 @@ static char const *Rx888_keys[] = {
   "cached",
   "clock-rate-log",         // Log measured sample rate every minute even when within tolerance
   "clock-step-logging",     // Master enable for the RX888 sample-loss/offset-step monitor (default off)
-  "clock-step-threshold",   // |RTP<->GPS offset move| (sec) over an interval to log as sample loss; default 0.05
+  "clock-step-threshold",   // |RTP<->GPS offset move| (sec) over an interval to log as sample loss; default 0.004
   "description",
   "device",
   "dither",                 // Dither A/D LSB, not very useful with noisy antenna signals
@@ -357,7 +368,9 @@ int rx888_setup(struct frontend * const frontend,dictionary const * const dictio
   // RTP<->GPS offset / sample-loss monitor (opt-in; OFF by default so stock
   // radiod behaviour is unchanged for legacy users — see agc_rx888)
   sdr->clock_step_logging = config_getboolean(dictionary, section, "clock-step-logging", false);
-  sdr->clock_step_threshold = config_getdouble(dictionary, section, "clock-step-threshold", 0.05); // seconds
+  sdr->clock_step_threshold = config_getdouble(dictionary, section, "clock-step-threshold", 0.004); // seconds
+  // 4 ms: the monitor's own noise comes from counting in whole transfers (~2 ms at 129.6 Msps,
+  // 0.8 ms RMS minute to minute); real slips of 5-22 ms passed under the old 50 ms default
   sdr->clock_rate_log = config_getboolean(dictionary, section, "clock-rate-log", false);
   sdr->blank = config_getint(dictionary, section, "blank", 0);
 
@@ -671,9 +684,6 @@ static void *proc_rx888(void *arg){
   // probably in STOPPING state
   rx888_stop_rx(sdr);
   return NULL;
-  rx888_stop_rx(sdr);
-  rx888_close(sdr);
-  exit(EX_NOINPUT);
 }
 // Monitor power levels, record new watermarks, adjust AGC if enabled
 // Also perform coarse check on sample rate, compared to system clock
@@ -685,6 +695,11 @@ static void *agc_rx888(void *arg){
   enum state s;
   while((s = atomic_load(&sdr->state)) == RUNNING || s == STARTING){
     sleep(AGC_INTERVAL);
+    // rx888_shutdown() stops the stream while this thread sleeps; a check made now would
+    // read the silence as a loss of up to a second (it did, at every restart on B1)
+    s = atomic_load(&sdr->state);
+    if(s != RUNNING && s != STARTING)
+      continue;
     int64_t now = gps_time_ns();
     // ── RTP<->GPS offset-step / sample-loss monitor (every AGC_INTERVAL) ──
     // The ADC clock is GPSDO-disciplined and GPS_TIME is the host's
@@ -735,17 +750,72 @@ static void *agc_rx888(void *arg){
       sdr->last_sample_count = frontend->samples;
       bool const log_rate = ((sdr->clock_step_logging && sdr->clock_rate_log)
 			     || fabs(error) > 0.01 || sdr->message_posted);
+      // The FX3's own counters, read once a minute. A PIB error means the FX3 had nowhere
+      // to put ADC samples and dropped them; the count says THAT samples went, not how many.
+      // The rate line carries the minute's PIB errors, or "n/a" when nobody counted them
+      // (firmware without GETSTATS, the first minute's baseline read, or a read that failed).
+      // The FX3's DMA buffer count gives the rate the FX3 itself moved samples at, so a
+      // shortfall can be split between the FX3 (its rate is low too) and the host side
+      // (the FX3's rate is nominal and ours is not).  "n/a" as for the PIB count.
+      char fx3_note[24] = "n/a";
+      char dma_note[24] = "n/a";
+      if(sdr->fx3_stats){
+	uint32_t dma,pib,faults,boot;
+	uint16_t arg;
+	if(rx888_getstats(sdr,&dma,&pib,&arg,&faults,&boot) == 0){
+	  if(sdr->fx3_stats_init){
+	    // A firmware reset (boot count moved) or a new STARTFX3 restarts the counters from zero
+	    bool const reset = boot != sdr->last_boot_count || pib < sdr->last_pib_errors
+	      || faults < sdr->last_stream_faults;
+	    uint32_t const d_pib = reset ? pib : pib - sdr->last_pib_errors;
+	    uint32_t const d_faults = reset ? faults : faults - sdr->last_stream_faults;
+	    if(d_pib != 0 || d_faults != 0 || boot != sdr->last_boot_count)
+	      fprintf(stderr,"RX888 FX3 reports PIB errors +%" PRIu32 " (last arg 0x%04x), streaming faults +%" PRIu32
+		      ", boot count %" PRIu32 "%s -- %s\n",
+		      d_pib, (unsigned)arg, d_faults, boot,
+		      boot != sdr->last_boot_count ? " (CHANGED: firmware reset)" : "",
+		      d_pib != 0 ? "FX3 OVERFLOW: ADC samples dropped before USB" : "investigate");
+	    snprintf(fx3_note,sizeof(fx3_note),"+%" PRIu32,d_pib);
+	    if(!reset && now > sdr->last_dma_time){
+	      // Unsigned difference: right across the 32-bit wrap (~75 h at 129.6 Msps)
+	      uint32_t const d_dma = dma - sdr->last_dma_count;
+	      double const fx3_rate = (double)BILLION * d_dma * FX3_DMA_BUFFER_SAMPLES / (now - sdr->last_dma_time);
+	      snprintf(dma_note,sizeof(dma_note),"%+9.2f ppm",1e6 * (fx3_rate - frontend->samprate) / frontend->samprate);
+	    }
+	  }
+	  sdr->last_dma_count = dma;
+	  sdr->last_dma_time = now;
+	  sdr->last_pib_errors = pib;
+	  sdr->last_stream_faults = faults;
+	  sdr->last_boot_count = boot;
+	  sdr->fx3_stats_init = true;
+	}
+      }
       if(log_rate){
-	if(sdr->clock_step_logging)
+	if(sdr->clock_step_logging){
 	  // Enhanced: every minute if clock-rate-log, else >=1% error / return to nominal.
-	  fprintf(stderr,"RX888 measured sample rate: %'.1lf Hz vs nominal %'lf Hz (%+.2f ppm)\n",
-		  rate,frontend->samprate,1e6*error);
-	else
+	  // With the minute's USB transfer counts, so a shortfall can be matched to its cause.
+	  // Fixed-width fields, so the minute lines stack in columns in the journal.
+	  char ok[24], failed[24], shortx[24];
+	  snprintf(ok,sizeof(ok),"+%lu",sdr->success_count - sdr->last_success_count);
+	  snprintf(failed,sizeof(failed),"+%lu",sdr->failure_count - sdr->last_failure_count);
+	  snprintf(shortx,sizeof(shortx),"+%lu",sdr->short_count - sdr->last_short_count);
+	  fprintf(stderr,"RX888 measured sample rate: %'15.1lf Hz vs nominal %'lf Hz (%+9.2f ppm); "
+		  "USB xfers ok %7s failed %5s short %5s (zero-filled %'13llu samples); FX3 PIB errors %-4s; FX3 DMA %s\n",
+		  rate,frontend->samprate,1e6*error,
+		  ok,failed,shortx,
+		  (unsigned long long)(sdr->zero_filled - sdr->last_zero_filled),
+		  fx3_note,dma_note);
+	} else
 	  // Stock behaviour: only on >=1% error or return to nominal.
 	  fprintf(stderr,"RX888 measured sample rate error: %'.1lf Hz vs nominal %'lf Hz\n",
 		  rate,frontend->samprate);
 	sdr->message_posted = (fabs(error) > 0.01);
       }
+      sdr->last_success_count = sdr->success_count;
+      sdr->last_failure_count = sdr->failure_count;
+      sdr->last_short_count = sdr->short_count;
+      sdr->last_zero_filled = sdr->zero_filled;
     }
     if(frontend->if_power == 0)
       continue; // avoid -Inf dB
@@ -993,6 +1063,19 @@ static int convert(struct sdrstate *sdr, float *restrict wptr, int16_t const *re
   return clip_count;
 }
 
+// Stand zeros in for samples the A/D produced but the host never received, so the input
+// sample count keeps step with the A/D and every later sample keeps its true index.
+// Clients see zeros where data went missing.
+static void zero_fill(struct sdrstate * const sdr,int const sampcount){
+  struct frontend * const frontend = sdr->frontend;
+  if(sampcount <= 0)
+    return;
+  memset(frontend->in.input_write_pointer.r,0,sampcount * sizeof(float));
+  frontend->samples += sampcount;
+  sdr->zero_filled += sampcount;
+  write_rfilter(&frontend->in,NULL,sampcount);
+}
+
 // Callback called with incoming receiver data from A/D
 //static void rx_callback(struct libusb_transfer * const transfer){
 void rx_callback(struct libusb_transfer * const transfer){
@@ -1011,7 +1094,14 @@ void rx_callback(struct libusb_transfer * const transfer){
     if(Verbose > 1)
       fprintf(stderr,"Transfer %p callback status %s received %d bytes.\n",transfer,
 	      libusb_error_name(transfer->status), transfer->actual_length);
+    // The A/D kept sampling while this transfer failed. Without a stand-in for its samples,
+    // every later sample would carry an index too early by a whole transfer.
+    // This assumes the transfer lost its full length; a cancelled one (at shutdown) lost nothing.
+    // STARTING counts too: a successful transfer counts its samples in any state,
+    // so one lost while starting must be filled to keep the count in step.
     int const s = atomic_load(&sdr->state);
+    if(transfer->status != LIBUSB_TRANSFER_CANCELLED && (s == STARTING || s == RUNNING))
+      zero_fill(sdr,transfer->length / sizeof(int16_t));
     if(s == STARTING || s == RUNNING) {
       if(libusb_submit_transfer(transfer) == 0)
         sdr->xfers_in_progress++;
@@ -1021,6 +1111,8 @@ void rx_callback(struct libusb_transfer * const transfer){
   // successful USB transfer
   int const size = transfer->actual_length;
   sdr->success_count++;
+  if(size < transfer->length)
+    sdr->short_count++; // its missing samples get zeros below, after the ones it delivered
 
   // Feed directly into FFT input buffer, accumulate energy
   uint64_t in_energy = 0; // A/D energy accumulator
@@ -1059,6 +1151,8 @@ void rx_callback(struct libusb_transfer * const transfer){
   }
   sdr->last_callback_time = gps_time_ns();  // Reset watchdog only after read has succeeded
   write_rfilter(&frontend->in,NULL,sampcount); // Update write pointer, invoke FFT if block is complete
+  // A short transfer lost the rest of its samples; zeros keep the count in step with the A/D
+  zero_fill(sdr,(transfer->length - size) / (int)sizeof(int16_t));
 }
 
 static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware,unsigned int const queuedepth,unsigned int const reqsize){
@@ -1204,6 +1298,15 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
       sdr->fw_minor = info[2];
       fprintf(stderr,"RX888 hardware 0x%02x, firmware %u.%u\n", info[0], info[1], info[2]);
     }
+    // Does the firmware count FX3 overflows for us?  The FX3 drops ADC samples
+    // without a USB error when its four 16 KB buffers fill (a PIB error); only GETSTATS reports it.
+    uint32_t dma,pib,faults,boot;
+    uint16_t arg;
+    sdr->fx3_stats = (rx888_getstats(sdr,&dma,&pib,&arg,&faults,&boot) == 0);
+    if(sdr->fx3_stats)
+      fprintf(stderr,"RX888 firmware answers GETSTATS: FX3 overflow (PIB error) counts logged each minute\n");
+    else
+      fprintf(stderr,"RX888 firmware does not answer GETSTATS: FX3 overflows cannot be counted\n");
   }
   {
     // All this just to get sdr->pktsize?
@@ -2031,4 +2134,26 @@ static double rx888_set_tuner_ref(struct sdrstate *sdr, double const reference, 
     return 0;
   }
   return fout;
+}
+
+// GETSTATS (0xB3), W1EUJ/ringof firmware 2.3+. Payload (api.md), little-endian: [0..3] DMA buffers
+// (not monotonic), [4] GPIF state, [5..8] PIB error count, [9..10] last PIB arg, [11..14] I2C failures,
+// [15..18] streaming faults, [19] Si5351 status, [20..23] boot count. Counters reset at STARTFX3.
+// Our own control transfer with a timeout: control_recv() waits forever, and this runs in the AGC thread.
+// Firmware without GETSTATS (SDDC 2.2) stalls the request; that returns an error, not a hang.
+static uint32_t le32(unsigned char const *p){
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static int rx888_getstats(struct sdrstate *sdr,uint32_t *dma_count,uint32_t *pib_errors,uint16_t *pib_arg,uint32_t *stream_faults,uint32_t *boot_count){
+  unsigned char buf[30];
+  int const ret = libusb_control_transfer(sdr->dev_handle,LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE | LIBUSB_ENDPOINT_IN,
+					  GETSTATS,0,0,buf,sizeof(buf),500);
+  if(ret < 24)
+    return -1;
+  *dma_count = le32(&buf[0]);
+  *pib_errors = le32(&buf[5]);
+  *pib_arg = (uint16_t)(buf[9] | buf[10] << 8);
+  *stream_faults = le32(&buf[15]);
+  *boot_count = le32(&buf[20]);
+  return 0;
 }
