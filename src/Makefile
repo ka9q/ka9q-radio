@@ -29,6 +29,7 @@ bindir        ?= $(exec_prefix)/bin
 sbindir       ?= $(exec_prefix)/sbin
 libdir        ?= $(exec_prefix)/lib
 datadir       ?= $(prefix)/share
+includedir    ?= $(prefix)/include
 confdir	      ?= /etc/radio
 localstatedir ?= /var
 pkgdatadir    ?= $(datadir)/ka9q-radio
@@ -125,6 +126,12 @@ LIBRADIO = parse.o timing.o misc.o multicast.o rtp.o config.o sched.o
 LIBDSP = kernels.o filter.o iir.o window.o osc.o pll.o sine.o sincospi.o sincospif.o dcs.o
 LIBSTATUS = status.o decode_status.o sweep.o sweep_status.o
 
+## installed for programs built outside this tree, which find them with "pkg-config ka9q-radio"
+# radio.h, import.h, avahi.h and every local header they include; config_paths.h is generated
+# Like every program here, one that uses them defines "int Verbose;"
+DEVLIBS = libradio.a libstatus.a libdsp.a
+DEVHEADERS = avahi.h config.h config_paths.h dcs.h defaults.h filter.h iir.h import.h ka9q-math.h misc.h multicast.h nco.h pll.h radio.h rtp.h status.h sweep.h timing.h window.h
+
 # radiod uses a lot of unique objects. It should probably move to its own directory
 RADIOD_OBJECTS = main.o audio.o avahi.o modes.o fm.o wfm.o linear.o spectrum.o radio.o n0.o radio_status.o rtcp.o libdsp.a libstatus.a libradio.a
 
@@ -203,7 +210,7 @@ ifeq ($(HAS_PIGPIO),1)
 endif
 
 .PHONY: clean all install uninstall dynamics purge
-all: $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
+all: $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS) $(DEVLIBS) ka9q-radio.pc
 
 ## other targets
 install: all
@@ -211,18 +218,25 @@ install: all
 	if [ -n "$(DYNAMIC_DRIVERS)" ]; then install -m 0755 $(DYNAMIC_DRIVERS) $(DESTDIR)$(pkglibdir); fi
 	install -m 0755 $(DAEMONS) $(DESTDIR)$(sbindir)
 	install -m 0755 $(EXECS) $(DESTDIR)$(bindir)
+	install -d -m 0755 $(DESTDIR)$(includedir)/ka9q-radio $(DESTDIR)$(libdir)/pkgconfig
+	install -m 0644 $(DEVHEADERS) $(DESTDIR)$(includedir)/ka9q-radio
+	install -m 0644 $(DEVLIBS) $(DESTDIR)$(pkglibdir)
+	install -m 0644 ka9q-radio.pc $(DESTDIR)$(libdir)/pkgconfig
 ifeq ($(strip $(DEB_BUILD_ARCH))$(UNAME_S),Linux)
 	setcap cap_net_admin+ep $(DESTDIR)$(bindir)/monitor
 endif
 
 clean:
-	rm -f *.o *.a *.d *.so config_paths.h sine.c makesine filter_skip_test sweep_test $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
+	rm -f *.o *.a *.d *.so config_paths.h ka9q-radio.pc sine.c makesine filter_skip_test sweep_test $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
 
 uninstall:
 	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
 	rm -f $(addprefix $(DESTDIR)$(bindir)/,$(EXECS))
-	rm -f $(addprefix $(DESTDIR)$(pkglibdir)/,$(DYNAMIC_DRIVERS))
+	rm -f $(addprefix $(DESTDIR)$(pkglibdir)/,$(DYNAMIC_DRIVERS) $(DEVLIBS))
+	rm -f $(addprefix $(DESTDIR)$(includedir)/ka9q-radio/,$(DEVHEADERS))
+	rm -f $(DESTDIR)$(libdir)/pkgconfig/ka9q-radio.pc
 	-rmdir $(DESTDIR)$(pkglibdir) 2>/dev/null || true
+	-rmdir $(DESTDIR)$(includedir)/ka9q-radio 2>/dev/null || true
 
 purge:
 	@test "$(CONFIRMED)" = "1" || { \
@@ -235,6 +249,9 @@ purge:
 	if [ -n "$(DESTDIR)$(bindir)" ]; then \
 		cd $(DESTDIR)$(bindir) && rm -f $(EXECS); \
 	fi
+	rm -f $(addprefix $(DESTDIR)$(includedir)/ka9q-radio/,$(DEVHEADERS))
+	rm -f $(DESTDIR)$(libdir)/pkgconfig/ka9q-radio.pc
+	-rmdir $(DESTDIR)$(includedir)/ka9q-radio 2>/dev/null || true
 	if [ -n "$(DESTDIR)$(pkglibdir)" ]; then \
 		rm -rf $(DESTDIR)$(pkglibdir); \
 	fi
@@ -413,6 +430,28 @@ config_paths.h: Makefile
 	@printf '#define GIT_VERSION "%s"\n' "$$(git describe --always --dirty --tags | $(esc))" >> $@
 	@printf '#define GIT_REMOTE_URL "%s"\n' "$$(git remote get-url origin  | $(esc))" >> $@
 	@printf '#endif\n' >> $@
+
+# For programs built outside this tree. Paths under $(prefix) are written relative to it, so
+# pkg-config --define-variable=prefix=... finds a staged install
+pcpath = $(patsubst $(prefix)/%,$${prefix}/%,$(1))
+ka9q-radio.pc: Makefile
+	echo "make $@"
+	@printf 'prefix=%s\n' '$(prefix)' > $@
+	@printf 'exec_prefix=%s\n' '$(patsubst $(prefix),$${prefix},$(call pcpath,$(exec_prefix)))' >> $@
+	@printf 'bindir=%s\n' '$(call pcpath,$(bindir))' >> $@
+	@printf 'sbindir=%s\n' '$(call pcpath,$(sbindir))' >> $@
+	@printf 'libdir=%s\n' '$(call pcpath,$(libdir))' >> $@
+	@printf 'includedir=%s\n' '$(call pcpath,$(includedir))' >> $@
+	@printf 'pkglibdir=%s\n' '$(call pcpath,$(pkglibdir))' >> $@
+	@printf 'pkgdatadir=%s\n' '$(call pcpath,$(pkgdatadir))' >> $@
+	@printf 'confdir=%s\n' '$(confdir)' >> $@
+	@printf 'statedir=%s\n\n' '$(statedir)' >> $@
+	@printf 'Name: ka9q-radio\n' >> $@
+	@printf 'Description: status, control and RTP stream library for clients of radiod\n' >> $@
+	@printf 'URL: https://github.com/ka9q/ka9q-radio\n' >> $@
+	@printf 'Version: %s\n' "$$(git describe --always --dirty --tags 2>/dev/null || echo unknown)" >> $@
+	@printf 'Cflags: %s\n' '-I$${includedir}/ka9q-radio -D_GNU_SOURCE=1 $(filter -I%,$(INCLUDES))' >> $@
+	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) $(LDLIBS)' >> $@
 
 sine.c: makesine
 	./makesine > sine.c
