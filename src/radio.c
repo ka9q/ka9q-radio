@@ -1344,11 +1344,18 @@ int downconvert(chan_t * const chan){
       return 0; // Probably in spectrum mode, nothing more to do
     }
     int const olen = chan->filter.out.olen;
-    // Compute and exponentially smooth noise estimate
-    if(isnan(chan->sig.n0) || !isfinite(chan->sig.n0) || chan->sig.n0 <= 0)
-      chan->sig.n0 = estimate_noise(chan,shift);
-    else {
-      chan->sig.n0 += N0_alpha * (estimate_noise(chan,shift) - chan->sig.n0);
+    // A swept channel's LO (shift, swp, chirp) was set above for block jobnum; after a skip the filter delivered a
+    // later one, so this block was mixed at the wrong frequency. Blank it and count it (sweep_block_lost); the
+    // phase bookkeeping below runs as for any block, and the next block starts on the right LO
+    bool const lost = sweep_block_lost(&chan->sweep,skipped);
+    if(lost)
+      memset(output,0,olen * sizeof *output);
+    // Compute and exponentially smooth noise estimate (not from a lost block: its bins sit at the wrong shift)
+    if(!lost){
+      if(isnan(chan->sig.n0) || !isfinite(chan->sig.n0) || chan->sig.n0 <= 0)
+	chan->sig.n0 = estimate_noise(chan,shift);
+      else
+	chan->sig.n0 += N0_alpha * (estimate_noise(chan,shift) - chan->sig.n0);
     }
     // set fine tuning frequency & phase
     double const samptime = 1.0 / chan->output.samprate;
@@ -1381,7 +1388,7 @@ int downconvert(chan_t * const chan){
       chan->filter.bin_shift = shift;
     }
     chan->fine_phase += chan->filter.phase_adjust;
-    if(skipped > 0) // advance as if the dropped blocks had been processed (ignores any sweep)
+    if(skipped > 0) // advance as if the dropped blocks had been processed (ignores any sweep; a swept channel blanked this block above)
       chan->fine_phase += (uint64_t)skipped * (chan->filter.phase_adjust + olen * increment);
     // First block of a new sweep: take back the turns the straddling block ramped past the period end,
     // so every sweep starts with the same LO phase (sweep_wrap_nco; 0 on every other block)

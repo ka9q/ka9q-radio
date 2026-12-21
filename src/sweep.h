@@ -70,6 +70,9 @@ struct sweep_report {
   bool mixed;
   struct sweep_params mixed_p;
   double mixed_t;
+  // A block lost to a filter skip (sweep_block_lost): this block, and the count since the demod started
+  bool lost;
+  uint64_t blanked;
 };
 void sweep_begin_block(struct sweep_report *r,struct sweep_params const *commanded,uint64_t block_index,double lag,double in_samprate);
 
@@ -79,8 +82,13 @@ void sweep_begin_block(struct sweep_report *r,struct sweep_params const *command
 // the NCO is the conjugate of the LO) before this block's mixdown; 0 except on the first block of a new sweep that
 // follows a mixed block of the same sweep. Duration < period (a gap) is not corrected: see sweep.c
 uint64_t sweep_wrap_nco(struct sweep_report const *r);
-// Record the block just mixed down; call after the mixdown
+// Record the block just mixed down; call after the mixdown. A lost block is not recorded as mixed
 void sweep_end_block(struct sweep_report *r);
+// After a filter skip of `skipped` blocks, execute_filter_output() delivers a block that many blocks newer than the
+// one sweep_begin_block() set the LO for. On a swept channel (r->on) that block was mixed at the wrong frequency:
+// returns true, marks it lost and counts it in r->blanked; the caller zeroes it. False otherwise, and always when
+// skipped <= 0 or no sweep is in force, so an unswept channel keeps every block it gets
+bool sweep_block_lost(struct sweep_report *r,int skipped);
 
 // Status TLVs (sweep_status.c). On a linear channel all four parameters go out, zeros included,
 // then SWEEP_EPOCH_SAMPLE/FRAC while a sweep is in force. On other demods only nonzero parameters go out.

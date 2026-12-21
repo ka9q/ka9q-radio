@@ -636,6 +636,42 @@ static void wrap_step_guards(void){
   assert(!r.mixed && sweep_wrap_nco(&r) == 0);
 }
 
+// After a filter skip, execute_filter_output() hands downconvert() a block S blocks newer than the one whose LO
+// (coarse shift and ramp) it set. On a swept channel that block is mixed at the wrong frequency (rate * S * blocktime
+// off: ~514 Hz per block at -25.7 kHz/s and 20 ms), so it is lost, blanked and counted; it is not recorded as mixed,
+// so no wrap step is measured across the gap. An unswept channel keeps its block
+static void skip_blanks_a_swept_block(void){
+  double const sr = 129.6e6;
+  uint64_t const L = 2592000;
+  struct sweep_params p = { .rate = -25733.913, .period = 1.0, .duration = 0, .start = 0.5392182466 };
+  struct sweep_report r;
+  memset(&r,0,sizeof r);
+  // no skip: the block stands and is recorded as mixed
+  sweep_begin_block(&r,&p,21 * L,0,sr);
+  assert(!sweep_block_lost(&r,0) && r.blanked == 0);
+  sweep_end_block(&r);
+  assert(r.mixed);
+  // a skip of two blocks on a swept channel: lost, counted once
+  sweep_begin_block(&r,&p,22 * L,0,sr);
+  assert(sweep_block_lost(&r,2) && r.blanked == 1);
+  sweep_end_block(&r);
+  assert(!r.mixed); // a lost block is not a mixed block
+  // the next block wraps (block 24 starts at t = 0.0192), but nothing was mixed on this sweep since the gap: no step
+  sweep_begin_block(&r,&p,24 * L,0,sr);
+  assert(r.t < 0.02 && !sweep_block_lost(&r,0) && sweep_wrap_nco(&r) == 0);
+  sweep_end_block(&r);
+  assert(r.mixed && r.blanked == 1);
+  // an unswept channel keeps its block after a skip
+  struct sweep_params off = { 0 };
+  struct sweep_report u;
+  memset(&u,0,sizeof u);
+  sweep_begin_block(&u,&off,22 * L,0,sr);
+  assert(!sweep_block_lost(&u,3) && u.blanked == 0);
+  // a negative count (no skip; the jobnum moved back) never blanks
+  sweep_begin_block(&r,&p,30 * L,0,sr);
+  assert(!sweep_block_lost(&r,-1) && r.blanked == 1);
+}
+
 int main(void){
   validate_rejects_zero_period();
   validate_rejects_duration_over_period();
@@ -663,6 +699,7 @@ int main(void){
   wrap_phase_repeats_each_sweep();
   admit_refuses_period_under_two_blocks();
   wrap_step_guards();
+  skip_blanks_a_swept_block();
   fprintf(stderr,"sweep_test: all tests passed\n");
   return 0;
 }

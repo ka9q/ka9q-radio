@@ -136,6 +136,7 @@ void sweep_begin_block(struct sweep_report *r,struct sweep_params const *command
   r->block_index = block_index;
   r->lag = lag;
   r->ran = true;
+  r->lost = false;
   r->on = r->now.rate != 0 && r->now.period > 0 && in_samprate > 0;
   if(r->on){
     sweep_epoch(&r->now,block_index,lag,in_samprate,&r->epoch_sample,&r->epoch_frac);
@@ -169,8 +170,16 @@ uint64_t sweep_wrap_nco(struct sweep_report const *r){
   return step >= 0x1p64L ? 0 : (uint64_t)step;
 }
 
+bool sweep_block_lost(struct sweep_report *r,int const skipped){
+  if(skipped <= 0 || !r->on)
+    return false;
+  r->lost = true;
+  r->blanked++;
+  return true;
+}
+
 void sweep_end_block(struct sweep_report *r){
-  r->mixed = r->on;
+  r->mixed = r->on && !r->lost; // a lost block carries no phase for the next wrap step to measure from
   r->mixed_p = r->now;
   r->mixed_t = r->t;
 }
