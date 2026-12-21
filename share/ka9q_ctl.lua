@@ -328,7 +328,8 @@ local ENCODING = {
   "F32BE (IEEE float32 big endian)",
   "F16BE (IEEE float16 big endian)",
   "μlaw PCM",
-  "Alaw PCM"
+  "Alaw PCM",
+  "VOCODER_FRAMES"
 }
 
 
