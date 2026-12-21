@@ -167,8 +167,8 @@ int main(int argc,char *argv[]){
   // which is hard to do in one command, as we'd have to stash the ssrc somewhere.
   while(true){
     float powers[PKTSIZE / sizeof(float)]; // floats in a max size IP packet
-    uint64_t time;
-    double r_freq;
+    uint64_t time = 0;
+    double r_freq = 0;
     float r_rbw = 0;
     int r_avg = 0;
     size_t npower = 0;

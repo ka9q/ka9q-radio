@@ -21,11 +21,12 @@ struct subaudible_result {
 
 // Per-session state (embed inside monitor's session struct)
 struct subaudible_state {
-    float z1, z2;         // 2-pole Butterworth decimator biquad state
-    float ring[216];      // 180 ms circular history @ 1200 Hz (9 x 20 ms frames)
-    int ring_idx;
-    int samples_filled;
-    struct subaudible_result current;
+  int decimate;         // Decimation ratio from input sample rate to 1200 samp/sec, must be integer
+  float z1, z2;         // 2-pole Butterworth decimator biquad state
+  float ring[216];      // 180 ms circular history @ 1200 Hz (9 x 20 ms frames)
+  int ring_idx;
+  int samples_filled;
+  struct subaudible_result current;
 };
 
 // Call once at monitor startup (builds FFTW plans + 104 filtered DCS templates)

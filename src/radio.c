@@ -39,6 +39,7 @@
 #include "avahi.h"
 #include "sched.h"
 #include "defaults.h"
+#include "sweep.h"
 
 #include "config_paths.h"
 
@@ -145,6 +146,10 @@ static int tcompare(void const *ap,void const *bp); // Lookup frequency in sorte
 static uint32_t round2(uint32_t v);
 static char *ensure_suffix(char const *str, char const *suffix);
 
+// qsort() comparison for an array of strings: the elements are pointers to the strings
+static int compare_strings(void const *a,void const *b){
+  return strcmp(*(char * const *)a,*(char * const *)b);
+}
 
 // Load the radiod config file, e.g., /etc/radio/radiod@rx888-ka9q-hf.conf
 // Called from main(), concatenates sections of config file (if in a directory)
@@ -201,7 +206,8 @@ int loadconfig(char const *file){
     size_t sf = 0;
     while ((dp = readdir(dirp)) != NULL && sf < N_SUBFILES) {
       // only consider regular files ending in .conf
-      if(strcmp(".conf",dp->d_name + strlen(dp->d_name) - 5) == 0
+      size_t const len = strlen(dp->d_name);
+      if(len >= 5 && strcmp(".conf",dp->d_name + len - 5) == 0
 	 && fstatat(dfd,dp->d_name,&statbuf,0) == 0
 	 && (statbuf.st_mode & S_IFMT) == S_IFREG)
 	subfiles[sf++] = strdup(dp->d_name);
@@ -213,7 +219,7 @@ int loadconfig(char const *file){
     }
     // Don't close dirp just yet, would invalidate dfd
     // Config sections can actually be in any order, but just in case one is split across multiple files...
-    qsort(subfiles,sf,sizeof(subfiles[0]),(int (*)(void const *,void const *))strcmp);
+    qsort(subfiles,sf,sizeof(subfiles[0]),compare_strings);
 
     // Concatenate sorted files into temporary copy
     char tempfilename[PATH_MAX];
@@ -224,7 +230,7 @@ int loadconfig(char const *file){
       closedir(dirp);
       return -1;
     }
-    FILE *tfp = fdopen(tfd,"rw+");
+    FILE *tfp = fdopen(tfd,"w+");
     if(tfp == NULL){
       fprintf(stderr,"Can't create temporary file %s: %s\n",tempfilename,strerror(errno));
       close(tfd);
@@ -455,6 +461,7 @@ int loadconfig(char const *file){
       fprintf(stderr,"warning: loadpreset(%s,%s) failed\n",Preset_file,preset);
   }
   loadpreset(&Template,Configtable,GLOBAL); // Overwrite with other entries from this section, without overwriting those
+  check_sweep(&Template);
   if(Template.advertise){
     char ttlmsg[128];
     snprintf(ttlmsg,sizeof(ttlmsg),"TTL=%d",Template.output.ttl);
@@ -621,7 +628,13 @@ static int setup_hardware(char const *sname){
 	  nd,
 	  N_worker_threads,
 	  N_internal_threads);
-  create_filter_input(&Frontend.in,Frontend.L,Frontend.M, Frontend.isreal ? REAL : COMPLEX, nd);
+  // Make room in the input ring for the driver's largest single write, e.g., a whole USB transfer
+  // Otherwise write_cfilter() refuses every write, or the driver writes past the end of the mirror
+  create_filter_input_ring(&Frontend.in,Frontend.L,Frontend.M, Frontend.isreal ? REAL : COMPLEX, nd, Frontend.max_write);
+  if(Frontend.max_write > 0)
+    fprintf(stderr,"Input ring %'zu samples: %d FFT blocks of N plus a driver write of %'d samples\n",
+	    Frontend.in.input_buffer_size / (Frontend.isreal ? sizeof(float) : sizeof(float complex)),
+	    nd, Frontend.max_write);
   if(N_worker_threads == 0)
     Frontend.in.perform_inline = true;
   // Create list of frequency spurs in filter input (experimental)
@@ -672,6 +685,7 @@ static void *process_section(void *arg){
       fprintf(stderr,"warning: loadpreset(%s,%s) failed\n",Preset_file,preset);
   }
   loadpreset(&chan_template,Configtable,sname);
+  check_sweep(&chan_template);
   struct sockaddr_in *sock = (struct sockaddr_in *)&chan_template.output.dest_socket;
 
   if(chan_template.advertise && sock->sin_family == AF_INET) {
@@ -1273,17 +1287,43 @@ int downconvert(chan_t * const chan){
     // end status changes rather than process zeroes. We must still poll the terminate flag.
     pthread_mutex_lock(&Frontend.status_mutex);
 
+    if(chan->tune.sweep_rate != 0){
+      // Setup validated everything but the span, because the front end's coverage is known here and not there.
+      // Skip the span until the front end covers the start frequency (a tunable front end may not have retuned yet),
+      // then check it. A refused sweep zeroes the rate, so this logs once.
+      struct sweep_params const sp = chan_sweep(chan);
+      double const f0 = chan->tune.freq; // freq is the sweep's start frequency
+      double const f1 = f0 + sp.rate * sweep_duration(&sp);
+      double const fe_lo = Frontend.frequency + Frontend.min_IF;
+      double const fe_hi = Frontend.frequency + Frontend.max_IF;
+      bool const covered = isfinite(fe_lo) && isfinite(fe_hi) && f0 >= fe_lo && f0 <= fe_hi;
+      char const *why = sweep_validate(&sp,chan->output.samprate,
+				       min(f0,f1) + chan->filter.min_IF,max(f0,f1) + chan->filter.max_IF,
+				       covered ? fe_lo : NAN,covered ? fe_hi : NAN);
+      if(why != NULL){
+	fprintf(stderr,"%s: %s; channel left unswept\n",chan->name,why);
+	chan->tune.sweep_rate = 0;
+      }
+    }
+    // Block start: the commanded sweep (tune.sweep_*, written by commands on this thread between blocks)
+    // goes into force for this whole block, and the status epoch is computed for it
+    // The block's input index is jobnum * L, the same counter as INPUT_SAMPLES and RTP. Its output holds signal that
+    // reached the ADC one channel-filter delay earlier, (M-1)/2 input samples (324000 = 2.5 ms on B1), so the sweep
+    // time and SWEEP_EPOCH run on the ADC index block_index - lag: the LO tracks the content it multiplies
+    uint64_t const block_index = (uint64_t)chan->filter.out.next_jobnum * Frontend.in.ilen;
+    double const lag = Frontend.in.impulse_length > 0 ? (Frontend.in.impulse_length - 1) / 2.0 : 0;
+    struct sweep_params const commanded = chan_sweep(chan);
+    sweep_begin_block(&chan->sweep,&commanded,block_index,lag,Frontend.samprate);
+    double swp = 0;
+    double chirp = 0; // fine ramp, turns/sample; 0 outside the active part of a sweep
+    if(chan->sweep.on){
+      // chan->sweep.t: sweep time at the start of the block, on the epoch's counter (sweep_time and sweep_epoch agree on where a sweep starts)
+      // find frequency at start of block; swp and chirp stay 0 in the gap (duration 0 means the whole period)
+      sweep_block(&chan->sweep.now,chan->sweep.t,Blocktime,chan->output.samprate,&swp,&chirp);
+    }
     // Sign conventions are reversed and simplified from before
     // When RF > LO, tune.second_LO is still negative but shift is now positive
     // When RF < LO, tune.second_LO is still positive but shift is now negative
-    double swp = 0;
-    if(chan->tune.sweep_rate != 0 && chan->tune.sweep_duration != 0){
-      double t = chan->tune.sweep_start + chan->filter.out.next_jobnum * Blocktime; // time at start of block
-      t = fmod(t,chan->tune.sweep_period);
-      // sweep is active, find frequency at start of block
-      if(t < chan->tune.sweep_duration)
-	swp = t * chan->tune.sweep_rate;
-    }
     chan->tune.second_LO = Frontend.frequency - (chan->tune.freq + swp);
     double freq = -chan->tune.second_LO; // Total logical oscillator frequency
     if(compute_tuning(Frontend.in.ilen + Frontend.in.impulse_length - 1,
@@ -1317,15 +1357,22 @@ int downconvert(chan_t * const chan){
       return 0; // Probably in spectrum mode, nothing more to do
     }
     int const olen = chan->filter.out.olen;
-    // Compute and exponentially smooth noise estimate
-    if(isnan(chan->sig.n0) || !isfinite(chan->sig.n0) || chan->sig.n0 <= 0)
-      chan->sig.n0 = estimate_noise(chan,shift);
-    else {
-      chan->sig.n0 += N0_alpha * (estimate_noise(chan,shift) - chan->sig.n0);
+    // A swept channel's LO (shift, swp, chirp) was set above for block jobnum; after a skip the filter delivered a
+    // later one, so this block was mixed at the wrong frequency. Blank it and count it (sweep_block_lost); the
+    // phase bookkeeping below runs as for any block, and the next block starts on the right LO
+    bool const lost = sweep_block_lost(&chan->sweep,skipped);
+    if(lost)
+      memset(output,0,olen * sizeof *output);
+    // Compute and exponentially smooth noise estimate (not from a lost block: its bins sit at the wrong shift)
+    if(!lost){
+      if(isnan(chan->sig.n0) || !isfinite(chan->sig.n0) || chan->sig.n0 <= 0)
+	chan->sig.n0 = estimate_noise(chan,shift);
+      else
+	chan->sig.n0 += N0_alpha * (estimate_noise(chan,shift) - chan->sig.n0);
     }
     // set fine tuning frequency & phase
     double const samptime = 1.0 / chan->output.samprate;
-    double const slope = chan->tune.sweep_rate * samptime * samptime; // turns/sample
+    double const slope = chirp; // turns/sample, from sweep_block()
     uint64_t const sweep_increment = set_nco(-slope);
     uint64_t increment = set_nco(-(remainder * samptime + 0.5 * slope));
     /* Block phase adjustment (folded into the fine tuning osc) in two parts:
@@ -1354,13 +1401,17 @@ int downconvert(chan_t * const chan){
       chan->filter.bin_shift = shift;
     }
     chan->fine_phase += chan->filter.phase_adjust;
-    if(skipped > 0) // advance as if the dropped blocks had been processed (ignores any sweep)
+    if(skipped > 0) // advance as if the dropped blocks had been processed (ignores any sweep; a swept channel blanked this block above)
       chan->fine_phase += (uint64_t)skipped * (chan->filter.phase_adjust + olen * increment);
+    // First block of a new sweep: take back the turns the straddling block ramped past the period end,
+    // so every sweep starts with the same LO phase (sweep_wrap_nco; 0 on every other block)
+    chan->fine_phase += sweep_wrap_nco(&chan->sweep);
     if(sweep_increment != 0){
       chan->fine_phase = mixdown_chirp(output, olen, chan->fine_phase, increment, sweep_increment);
       increment += olen * sweep_increment;
     } else
       chan->fine_phase = mixdown(output, olen, chan->fine_phase, increment);
+    sweep_end_block(&chan->sweep); // this block is mixed: the next wrap correction measures from it
     if(chan->filter2.blocking == 0){
       // No secondary filtering, done
       chan->baseband = output;

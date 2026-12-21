@@ -30,17 +30,13 @@
 #define FCD
 #include <string.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <limits.h>
 #include "hidapi.h"
 #include "fcd.h"
 #include "fcdhidcmd.h"
 #include <stdio.h>
 #include <dirent.h>
-
-#define FALSE 0
-#define TRUE 1
-typedef int BOOL;
-
 
 const unsigned short _usVID=0x04D8;  /*!< USB vendor ID. */
 const unsigned short _usPID_plus=0xFB31;  /*!< USB product ID. */
@@ -56,7 +52,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   struct hid_device_info *hid_list,*pp;
   hid_device *phd=NULL;
   int i;
-  int usb1,usb2;
+  unsigned int usb1 = 0,usb2 = 0;
+  int address_count = 0;
   DIR *dir;
   struct dirent *dp;
 
@@ -70,7 +67,7 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
       if(i++ == which){
 	// And it's the one we want
 	phd = hid_open_path(pp->path);
-	sscanf(pp->path,"%x:%x",&usb1,&usb2); // Save USB bus address
+	address_count = sscanf(pp->path,"%x:%x",&usb1,&usb2); // Save USB bus address
 	break;
       }
     }
@@ -79,8 +76,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   if(phd == NULL){
     return NULL; // none found
   }
-  if(sound_name == NULL || size == 0)
-    return phd; // Don't look for the name when he doesn't want it
+  if(sound_name == NULL || size == 0 || address_count != 2)
+    return phd; // Don't look for the name when he doesn't want it, or the bus address is unknown
 
   // Find corresponding ALSA audio name
   // For each /proc/asound/card?/usbbus, read the bus addresses
@@ -92,7 +89,8 @@ hid_device *fcdOpen(char *sound_name,int size,int which){
   while((dp = readdir(dir)) != NULL){
     char s[PATH_MAX];
     FILE *fp = NULL;
-    int u1,u2,r;
+    unsigned int u1,u2;
+    int r;
 
     if(strncmp(dp->d_name,"card",4) != 0)
       continue; // ignore directory entries not starting with "card"
@@ -527,7 +525,7 @@ FCD_MODE_ENUM fcdBlWriteFirmware(hid_device *phd,char *pc, int64_t n64Size)
     uint32_t u32AddrStart;
     uint32_t u32AddrEnd;
     uint32_t u32Addr;
-    BOOL bFinished=FALSE;
+    bool bFinished=false;
 
     // Get the valid flash address range
     aucBufOut[0] = 0; // Report ID, ignored
@@ -577,7 +575,7 @@ FCD_MODE_ENUM fcdBlWriteFirmware(hid_device *phd,char *pc, int64_t n64Size)
 
         if (aucBufIn[0]!=FCD_CMD_BL_WRITE_FLASH_BLOCK || aucBufIn[1]!=1)
         {
-            bFinished = TRUE;
+            bFinished = true;
             return FCD_MODE_APP;
         }
     }
@@ -602,7 +600,7 @@ FCD_MODE_ENUM fcdBlVerifyFirmware(hid_device *phd,char *pc, int64_t n64Size)
     uint32_t u32AddrStart;
     uint32_t u32AddrEnd;
     uint32_t u32Addr;
-    BOOL bFinished=FALSE;
+    bool bFinished=false;
 
     // Get the valid flash address range
     aucBufOut[0] = 0; // Report ID, ignored
@@ -651,13 +649,13 @@ FCD_MODE_ENUM fcdBlVerifyFirmware(hid_device *phd,char *pc, int64_t n64Size)
 
         if (aucBufIn[0]!=FCD_CMD_BL_READ_FLASH_BLOCK || aucBufIn[1]!=1)
         {
-            bFinished = TRUE;
+            bFinished = true;
             return FCD_MODE_APP;
         }
 
         if (memcmp(&aucBufIn[2],&pc[u32Addr],48)!=0)
         {
-            bFinished = TRUE;
+            bFinished = true;
             return FCD_MODE_APP;
         }
     }
