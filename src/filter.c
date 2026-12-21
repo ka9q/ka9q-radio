@@ -214,6 +214,14 @@ void destroy_plan(fftwf_plan *plan){
 // in_type = REAL, COMPLEX
 // nd = ring buffer depth. 1 implies synchronous use, the same thread writes the input and reads the output
 int create_filter_input(struct filter_in *master,int const L,int const M, enum filtertype const in_type, int const nd){
+  return create_filter_input_ring(master,L,M,in_type,nd,0);
+}
+// Same, but with room in the time domain input ring for a single write of up to max_write samples,
+// e.g., a whole USB transfer converted in place at input_write_pointer before write_cfilter() is called
+// Up to nd-1 FFT jobs may still be reading N samples each behind input_read_pointer, and the M-1 overlap
+// and a partial block (wcnt < L) sit ahead of it. nd * N samples covers all that with little left over
+// for the write itself, so max_write is added on top. 0 gives the old nd * N ring
+int create_filter_input_ring(struct filter_in *master,int const L,int const M, enum filtertype const in_type, int const nd, int const max_write){
   assert(master != NULL);
   assert(master != (void *)-1);
   assert(nd > 0 && nd <= MAX_ND);
@@ -221,12 +229,18 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     return -1;
   if(master == NULL)
     return -1;
-  if(master->init && master->ilen == L && master->impulse_length == M && in_type == master->in_type && nd == master->nd)
-    return 0; // nothing changed
-
+  assert(max_write >= 0);
+  if(max_write < 0)
+    return -1;
   assert(L > 0);
   assert(M > 0);
   int const N = L + M - 1;
+  size_t const ring = (size_t)nd * N + max_write; // Samples in input ring, before rounding up to whole pages
+  size_t const ring_bytes = ring * (in_type == REAL ? sizeof(float) : sizeof(float complex));
+  if(master->init && master->ilen == L && master->impulse_length == M && in_type == master->in_type && nd == master->nd
+     && master->input_buffer_size >= ring_bytes)
+    return 0; // nothing changed
+
   int const bins = (in_type == COMPLEX) ? N : (N/2 + 1);
   if(bins < 2)
     return -1; // Unreasonably small - will segfault. Can happen if sample rate is garbled
@@ -274,7 +288,7 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
     master->in_type = COMPLEX;
     // Allocate input_buffer_size bytes immediately followed by its mirror
     mirror_free(&master->input_buffer, master->input_buffer_size); // no op if input_buffer is already NULL
-    master->input_buffer = mirror_alloc(&master->input_buffer_size, master->nd * N * sizeof(float complex));
+    master->input_buffer = mirror_alloc(&master->input_buffer_size, ring_bytes);
     assert(master->input_buffer != NULL && master->input_buffer_size != 0);
     memset(master->input_buffer,0, master->input_buffer_size);
     master->input_read_pointer.c = master->input_buffer;              // FFT starts reading here
@@ -288,7 +302,7 @@ int create_filter_input(struct filter_in *master,int const L,int const M, enum f
   case REAL:
     master->in_type = REAL;
     mirror_free(&master->input_buffer, master->input_buffer_size);
-    master->input_buffer = mirror_alloc(&master->input_buffer_size, master->nd * N * sizeof(float));
+    master->input_buffer = mirror_alloc(&master->input_buffer_size, ring_bytes);
     assert(master->input_buffer != NULL && master->input_buffer_size != 0);
     memset(master->input_buffer,0, master->input_buffer_size);
     master->input_read_pointer.r = master->input_buffer;

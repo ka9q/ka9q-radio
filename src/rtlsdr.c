@@ -36,6 +36,9 @@
 // Internal clock is 28.8 MHz, and 1.8 MHz * 16 = 28.8 MHz
 #define DEFAULT_SAMPRATE (1800000)
 
+// Bytes per USB transfer we ask rtlsdr_read_async() for; 2 bytes per complex sample
+#define TRANSFER_BYTES (16*16384)
+
 // Time in 100 ms update intervals to wait between gain steps
 static int const HOLDOFF_TIME = 2;
 
@@ -251,6 +254,7 @@ int rtlsdr_setup(struct frontend *frontend,dictionary const * const dictionary,c
   frontend->max_IF = 0.47f * frontend->samprate;
   frontend->isreal = false; // Make sure the right kind of filter gets created!
   frontend->bitspersample = 8;
+  frontend->max_write = TRANSFER_BYTES / 2; // rx_callback() converts a whole transfer into the filter input ring
   return 0;
 }
 
@@ -261,7 +265,7 @@ static void *rtlsdr_read_thread(void *arg){
 
   stick_core();
   rtlsdr_reset_buffer(sdr->device);
-  int r = rtlsdr_read_async(sdr->device,rx_callback,frontend,0,16*16384); // blocks
+  int r = rtlsdr_read_async(sdr->device,rx_callback,frontend,0,TRANSFER_BYTES); // blocks
   if(r == 0)
     return NULL;
 
