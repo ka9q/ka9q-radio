@@ -66,8 +66,12 @@ int demod_wfm(void *arg){
 
   // output forced to 48 kHz for now
   const int audio_L = (int)lrint(Audio_samprate * Blocktime);
-  if(composite_L < audio_L)
-    goto quit; // Front end sample rate is too low - should probably fix filter to allow interpolation
+  if(composite_L < audio_L){
+    // Front end sample rate is too low - should probably fix filter to allow interpolation
+    // Not "goto quit": that jumps over the filters declared below and then deletes them
+    chan->demod_type = INVALID_DEMOD;
+    return -1;
+  }
 
   set_filter(&chan->filter.out,
 	     chan->filter.min_IF/Composite_samprate,
