@@ -122,7 +122,7 @@ DAEMONS = aprs aprsfeed cwd packetd radiod wait-for-lan
 EXECS = ctcss control fft-gen jt-decoded metadump monitor opussend pcmrecord pcmsend powers tune wd-record
 
 ## library elements
-LIBRADIO = parse.o timing.o misc.o multicast.o rtp.o config.o sched.o
+LIBRADIO = parse.o timing.o misc.o multicast.o rtp.o config.o sched.o avahi.o avahi_browse.o
 LIBDSP = kernels.o filter.o iir.o window.o osc.o pll.o sine.o sincospi.o sincospif.o dcs.o
 LIBSTATUS = status.o decode_status.o sweep.o sweep_status.o
 
