@@ -112,9 +112,8 @@ endif
 
 # do NOT set -ffast-math or -ffinite-math-only; NANs are widely used as 'variable not set' sentinels
 COPTS += -std=gnu11 -pthread -Wall -fcx-limited-range -funsafe-math-optimizations -fno-math-errno -ffp-contract=fast -Wextra -MMD -MP -fPIC
-ifeq ($(IS_GCC_NOT_CLANG),yes)
+# glibc declares exp10f(), sincos(), sinpi(), pthread_setname_np(), memfd_create() etc only with this, whatever the compiler
 COPTS += -D_GNU_SOURCE=1
-endif
 
 CFLAGS += $(DOPTS) $(ARCHOPTS) $(COPTS) $(INCLUDES)
 
