@@ -582,7 +582,7 @@ void *run_fft(void *p){
 #if defined(__linux__) && defined(SYS_futex)
     uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
     uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
 #else
     // Use conventional posix condition variable and mutex
     pthread_mutex_lock(&f->filter_mutex);
@@ -646,7 +646,7 @@ int execute_filter_input(struct filter_in * const f){
 #if defined(__linux__) && defined(SYS_futex)
     uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
     uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
 #else
     pthread_mutex_lock(&f->filter_mutex);
     pthread_cond_broadcast(&f->filter_cond);
@@ -747,7 +747,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
       curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire);
       if((int)(curjob - slave->next_jobnum) >= 0)
 	break; // it's ready, or we've fallen behind
-      int const ret = syscall(SYS_futex, &master->completion_counter, FUTEX_WAIT_BITSET, notification, NULL, NULL, slave->futex_mask);
+      int const ret = syscall(SYS_futex, &master->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAIT_BITSET, notification, NULL, NULL, slave->futex_mask);
       (void)ret;
       assert(ret == 0 || errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT);
     }
