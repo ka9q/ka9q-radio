@@ -109,6 +109,7 @@ struct session {
 
   char callsign[16]; // What's the longest possible?
   char id[64];
+  bool id_described; // id holds the stream's own description, not a database entry
   float distance;     // meters, if known
   bool notch_enable;         // Enable PL removal notch
   struct iir iir_left;       // State for PL removal filter
@@ -138,6 +139,7 @@ extern bool Quiet_mode;            // Toggle screen activity after starting
 extern float Playout;
 extern bool Constant_delay;
 extern bool Start_muted;
+extern bool Show_description;
 extern bool Auto_position;  // first will be in the center
 extern float Repeater_tail;
 extern char const *Cwid; // Make this configurable!
