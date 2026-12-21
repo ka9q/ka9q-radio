@@ -106,6 +106,7 @@ struct sdrstate {
 
   // RF Hardware
   float high_threshold;
+  float agc_max_gain;  // AGC never raises VGA gain above this, dB (agc-max-gain, default 34)
   float low_threshold;
 
   double reference;
@@ -276,6 +277,7 @@ static char const *usb_speeds[N_USB_SPEEDS] = {
 static char const *Rx888_keys[] = {
   "agc-high-threshold",
   "agc-low-threshold",
+  "agc-max-gain",           // ceiling for AGC-set VGA gain, dB (default 34)
   "att",                    // synonym for atten
   "atten",                  // fixed attenuator gain, dB. Either -10 or +10 is interprepted as 10 dB of attenuation
   "blank",                  // ad-hoc impulse noise blanker for DG8NGN
@@ -462,12 +464,17 @@ int rx888_setup(struct frontend * const frontend,dictionary const * const dictio
   }
   sdr->low_threshold = config_getfloat(dictionary,section,"agc-low-threshold",AGC_LOWER_LIMIT);
   sdr->high_threshold = config_getfloat(dictionary,section,"agc-high-threshold",AGC_UPPER_LIMIT);
+  sdr->agc_max_gain = config_getfloat(dictionary,section,"agc-max-gain",34.0);
+  if(sdr->agc_max_gain > 34)
+    sdr->agc_max_gain = 34; // the VGA tops out at 34 dB
 
   float xfer_time = (float)(sdr->reqsize * sdr->pktsize) / (sizeof(int16_t) * frontend->samprate);
   // Compute exponential smoothing constant
   // value is 1 - exp(-blocktime/tc), but use expm1() function to save precision
   sdr->power_smooth = -expm1f(-xfer_time/PTC);
 
+  if(frontend->rf_agc && sdr->agc_max_gain < 34)
+    fprintf(stderr,"RX888 AGC gain ceiling %.1f dB (agc-max-gain)\n",sdr->agc_max_gain);
   fprintf(stderr,"RX888 AGC %s, nominal gain %.1f dB, actual gain %.1f dB, atten %.1f dB, gain cal %.1f dBm, dither %s, randomizer %s, USB queue depth %d, USB request size %'d * pktsize %'d = %'d bytes (%g sec)\n",
 	  frontend->rf_agc ? "on" : "off",
 	  gain,
@@ -837,8 +844,8 @@ static void *agc_rx888(void *arg){
       float const old_net_gain = frontend->rf_gain - frontend->rf_atten;
       float new_gain = old_net_gain - (new_dBFS - target_level);
       float new_atten = 0;
-      if(new_gain > 34)
-	new_gain = 34;
+      if(new_gain > sdr->agc_max_gain)
+	new_gain = sdr->agc_max_gain;
       if(new_gain < MIN_VGA_GAIN){
 	// Set a lower limit on VGA gain since low gains worsen intermod performance
 	// Further reduce overall gain with the attenuator instead
