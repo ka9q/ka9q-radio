@@ -433,6 +433,7 @@ config_paths.h: Makefile
 
 # For programs built outside this tree. Paths under $(prefix) are written relative to it, so
 # pkg-config --define-variable=prefix=... finds a staged install
+# FFTW is named because libdsp.a's filter.o needs it; it is not in LDLIBS, each program here names it for itself
 pcpath = $(patsubst $(prefix)/%,$${prefix}/%,$(1))
 ka9q-radio.pc: Makefile
 	echo "make $@"
@@ -451,7 +452,7 @@ ka9q-radio.pc: Makefile
 	@printf 'URL: https://github.com/ka9q/ka9q-radio\n' >> $@
 	@printf 'Version: %s\n' "$$(git describe --always --dirty --tags 2>/dev/null || echo unknown)" >> $@
 	@printf 'Cflags: %s\n' '-I$${includedir}/ka9q-radio -D_GNU_SOURCE=1 $(filter -I%,$(INCLUDES))' >> $@
-	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) $(LDLIBS)' >> $@
+	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) -lfftw3f_threads -lfftw3f $(LDLIBS)' >> $@
 
 sine.c: makesine
 	./makesine > sine.c
