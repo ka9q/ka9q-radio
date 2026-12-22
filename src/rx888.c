@@ -133,6 +133,7 @@ struct sdrstate {
   bool clock_step_logging;             // master enable for the RX888 loss monitor; config (default off)
   double clock_step_threshold;         // |move| (sec) over an interval to log; config
   bool clock_rate_log;                 // always log measured rate each minute; config
+  bool serial_fallback;                // config: use the only rx888 present when the serial matches none
   float scale;        // Scale samples for #bits and front end gain
   int undersample;     // Use undersample aliasing on baseband input for VHF/UHF. n = 1 => no undersampling
   float dc_offset;    // A/D offset, units, used only to adjust power reading. It just goes into the FFT DC bin
@@ -304,6 +305,7 @@ static char const *Rx888_keys[] = {
   "rand",                   // Hardware randomizer, probably doesn't help reduce spurs but it should be tested
   "reference",              // Clock reference, default 27 MHz
   "reqsize",
+  "serial-fallback",        // Opt-in: use the only rx888 present if the configured serial matches none
   "rfatten",                // synonym for atten
   "rfgain",                 // synonym for gain
   "rxgain",                 // synomym for gain
@@ -338,6 +340,9 @@ int rx888_setup(struct frontend * const frontend,dictionary const * const dictio
     if(p != NULL)
       sdr->serial = strtoll(p,NULL,16);
   }
+  // Off by default: on a host with two rx888s, a radiod whose own unit is gone
+  // would otherwise take the other radiod's.  Turn it on only where one rx888 is attached.
+  sdr->serial_fallback = config_getboolean(dictionary,section,"serial-fallback",false);
   // Queue depth, default 16; 32 sometimes overflows
   int queuedepth = config_getint(dictionary,section,"queuedepth",16);
   if(queuedepth < 1 || queuedepth > 64) {
@@ -1184,6 +1189,12 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
   libusb_device *device = NULL;
   libusb_device **device_list = NULL;
   ssize_t dev_count = libusb_get_device_list(NULL,&device_list);
+  // If the configured serial matches nothing but exactly one usable rx888 is present,
+  // we'll fall back to it rather than fail
+  libusb_device *fallback_device = NULL;
+  libusb_device_handle *fallback_handle = NULL;
+  uint64_t fallback_serial = 0;
+  int rx888_count = 0;
   for(int i=0; i < dev_count; i++){
     device = device_list[i];
     if(device == NULL)
@@ -1233,6 +1244,7 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
       funlockfile(stderr);
       continue; // Keep looking, there just might be another
     }
+    rx888_count++;
     // Is this the droid we're looking for?
     uint64_t const current_serialnum = strtoll(serial,NULL,16); // device serial
     uint8_t const current_busnum = libusb_get_bus_number(device);
@@ -1256,12 +1268,32 @@ static int rx888_usb_init(struct sdrstate *const sdr,const char * const firmware
       sdr->serial = current_serialnum;
       sdr->dev_handle = handle;
       break;
+    } else if(sdr->serial_fallback && sdr->serial != 0 && fallback_handle == NULL){
+      fprintf(stderr,"\n"); // Not selected, but hold it in case nothing else matches
+      funlockfile(stderr);
+      fallback_device = device;
+      fallback_handle = handle;
+      fallback_serial = current_serialnum;
+      handle = NULL;
     } else {
       fprintf(stderr,"\n"); // Not selected; close and keep looking
       funlockfile(stderr);
       libusb_close(handle);
       handle = NULL;
     }
+  }
+  if(sdr->dev_handle == NULL && fallback_handle != NULL && rx888_count == 1){
+    // Configured serial is probably stale; use the only rx888 present and say so
+    fprintf(stderr,"rx888 serial %016llx not found; using the only rx888 present, serial %016llx\n",
+	    (long long)sdr->serial,(long long)fallback_serial);
+    sdr->serial = fallback_serial;
+    sdr->dev_handle = fallback_handle;
+    device = fallback_device;
+    fallback_handle = NULL;
+  }
+  if(fallback_handle != NULL){
+    libusb_close(fallback_handle); // More than one rx888; don't guess
+    fallback_handle = NULL;
   }
   // If a device has been found, device and dev_handle will be non-NULL
   if(device == NULL || sdr->dev_handle == NULL){
