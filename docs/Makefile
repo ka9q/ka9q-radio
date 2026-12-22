@@ -12,7 +12,7 @@ PAGES8 = radiod.8 aprsfeed.8 packetd.8 p25d.8
 all:	previews
 
 clean:
-	rm PREVIEW.txt PREVIEW.html
+	rm -f PREVIEW.txt PREVIEW.html
 
 PAGES = $(PAGES1) $(PAGES8)
 
