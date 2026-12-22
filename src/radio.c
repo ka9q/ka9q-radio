@@ -964,6 +964,17 @@ chan_t *lookup_or_create_chan(uint32_t const ssrc,chan_t const * const template)
   pthread_mutex_unlock(&Channel_list_mutex);
   return chan; // lock on chan->status.lock still held
 }
+// Tie the RTP timestamps to radiod uptime
+// ie, reference RTP timestamp 0 to the first radiod block
+// Use the front end's job count: chan->filter.out doesn't exist when a demod starts (the demod creates it,
+// and delete_filter_output() zeroes it when a demod exits), so its next_jobnum was always 0 and
+// every channel started at the same RTP timestamp regardless of radiod uptime
+static void preset_timestamp(chan_t * const chan){
+  uint32_t const first_block = chan->frontend->in.next_jobnum - 1; // radiod starts with jobnum 0
+  chan->output.rtp.timestamp = (uint32_t)lrint(first_block * Blocktime * chan->output.samprate);
+  if(Verbose > 0)
+    fprintf(stderr,"%s starting at FFT jobum %u, preset RTP TS to %u\n",chan->name,first_block,chan->output.rtp.timestamp);
+}
 static void *demod_thread(void *p){
   assert(p != NULL);
   chan_t * const chan = (chan_t *)p;
@@ -987,17 +998,7 @@ static void *demod_thread(void *p){
 
     assert(Blocktime != 0);
     assert(chan->frontend != NULL);
-    {
-      // Tie the RTP timestamps to radiod uptime
-      // ie, reference RTP timestamp 0 to the first radiod block
-      // Use the front end's job count: chan->filter.out doesn't exist yet here (the demod creates it,
-      // and delete_filter_output() zeroes it when a demod exits), so its next_jobnum was always 0 and
-      // every channel started at the same RTP timestamp regardless of radiod uptime
-      uint32_t const first_block = chan->frontend->in.next_jobnum - 1; // radiod starts with jobnum 0
-      chan->output.rtp.timestamp = (uint32_t)lrint(first_block * Blocktime * chan->output.samprate);
-      if(Verbose > 0)
-	fprintf(stderr,"%s starting at FFT jobum %u, preset RTP TS to %u\n",chan->name,first_block,chan->output.rtp.timestamp);
-    }
+    preset_timestamp(chan);
     chan->filter.out.beam = chan->filter.beam;
     if(chan->filter.out.beam)
       set_filter_weights(&chan->filter.out,chan->filter.a_weight,chan->filter.b_weight);
@@ -1661,6 +1662,10 @@ bool handle_commands(chan_t *chan){
     FREE(chan->commands[i].buffer);
     chan->commands[i].length = 0;
   }
+  // The demod answers the command as it exits, with the new sample rate, so the timestamp in that
+  // status must already be the one it will start again with
+  if(restart_needed)
+    preset_timestamp(chan);
   pthread_mutex_unlock(&chan->status.lock);
   return restart_needed;
 }
