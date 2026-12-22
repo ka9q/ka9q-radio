@@ -87,6 +87,7 @@ static char const *Global_keys[] = {
   "dc-cut",
   "description",
   "dns",
+  "dynamic-lifetime",
   "fft-plan-level",
   "fft-internal-threads",
   "fft-threads",
@@ -125,6 +126,7 @@ struct ftab {
 chan_t Channel_list[Nchannels];
 double Blocktime = 0;      // Actual blocktime to give integral blocksize at input sample rate. Starts uninitialized
 double User_blocktime = DEFAULT_BLOCKTIME; // User's requested blocktime
+double Dynamic_lifetime = DEFAULT_DYNAMIC_LIFETIME; // Seconds; 0 = dynamic channels never expire
 char const *Description; // Set either in [global] or [hardware]
 int Overlap = DEFAULT_OVERLAP;
 dictionary const *Preset_table;   // Table of presets, usually in /usr/local/share/ka9q-radio/presets.conf. can be const because it's never closed
@@ -288,6 +290,13 @@ int loadconfig(char const *file){
       fprintf(stderr, "Block time %lf invalid, default %lf used\n", bt, User_blocktime);
     else
       User_blocktime = bt;
+  }
+  {
+    double const dl = config_getdouble(Configtable,GLOBAL,"dynamic-lifetime",Dynamic_lifetime);
+    if (isnan(dl) || !isfinite(dl) || dl < 0)
+      fprintf(stderr, "dynamic-lifetime %lf invalid, default %lf used\n", dl, Dynamic_lifetime);
+    else
+      Dynamic_lifetime = dl;
   }
   {
     int const ol = config_getint(Configtable,GLOBAL,"overlap",Overlap);

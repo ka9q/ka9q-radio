@@ -79,6 +79,11 @@ void *radio_status(void *arg){
 	  pthread_mutex_unlock(&chan->status.lock); // can't happen
 	  break;
 	case CHANNEL_STARTING:
+	  // A command-created channel whose template sets no lifetime gets [global] dynamic-lifetime
+	  // (default 20 s) so a poll for an unused SSRC cannot leave a channel behind forever.
+	  // A client may still send LIFETIME 0 for a permanent channel; dynamic-lifetime = 0 restores the old behavior.
+	  if(chan->lifestart <= 0 && Dynamic_lifetime > 0)
+	    chan->lifestart = chan->lifetime = llrint(Dynamic_lifetime / Blocktime);
 	  pthread_mutex_lock(&Channel_list_mutex);
 	  chan->state = CHANNEL_RUNNING;
 	  pthread_mutex_unlock(&Channel_list_mutex);
