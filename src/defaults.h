@@ -27,6 +27,7 @@ static int const DEFAULT_FFTW_INTERNAL_THREADS = 1;// number of threads *INTERNA
 
 static enum demod_type const DEFAULT_DEMOD = IDLE_DEMOD;
 static int   const DEFAULT_LINEAR_SAMPRATE = 12000; // good for SSB; should be supported by Opus (8k, 12k, 16k, 24k, 48k)
+static double const DEFAULT_DYNAMIC_LIFETIME = 20; // seconds; lifetime of a command-created channel whose template sets none. 0 = forever
 static float const DEFAULT_LIFETIME = 0;         // frame times; really should be specified by every dynamic channel creation
 
 // Channel filter

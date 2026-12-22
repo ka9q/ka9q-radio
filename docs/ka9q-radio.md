@@ -182,6 +182,16 @@ Sets the Internet Protocol Type-of-Service (TOS) field in all outbound traffic.
 There is little reason to change this on a LAN with sufficient capacity.
 This parameter also applies only globally.
 
+### dynamic-lifetime = (optional, default 20)
+
+Lifetime in seconds of a channel that is created dynamically by a command packet
+whose channel template sets no lifetime. Every command packet for the channel restarts the timer,
+so a channel in use stays up and an abandoned one disappears. Without this, a single poll for an
+unused SSRC would create a channel that runs until *radiod* restarts. A client that wants a
+permanent dynamic channel sends LIFETIME 0, which still means forever, and a **lifetime** set in the
+configuration is kept. Set **dynamic-lifetime** to 0 to restore the old behavior, where dynamic
+channels never expire unless the client asks. It does not affect static channels.
+
 ### blocktime = (optional, default 0.02)
 
 *ka9q-radio* filters with *fast convolution*;
