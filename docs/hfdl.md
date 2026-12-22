@@ -13,7 +13,7 @@ Setting this up is a bit involved because *dumphfdl*, like *ka9q-radio*, is not 
 
 ## Installing *dumphfdl* and *libacars*
 
-Start by cloning both respositories:
+Start by cloning both repositories:
 ```
 git clone https://github.com/szpajder/libacars
 git clone https://github.com/szpajder/dumphfdl
