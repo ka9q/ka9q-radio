@@ -1,3 +1,13 @@
+ka9q-radio (2026.12.21-1-trixie1) trixie; urgency=medium
+
+  * commit a5a2cc943d9b4944f1cb6f6e670a1e5a6553fe01
+  * MANY PRs merged - thanks to everyone who contributed, especially
+    Matthew Kaufman, Michael Hauan, Chris Hansen, Bruce Perens,
+    Mark Rutherford and Rob Robinett
+  * there's SO much here that I really need to start factoring
+
+ -- Phil Karn <karn@ka9q.net>  Mon, 21 Dec 2026 17:53:54 -0800
+
 ka9q-radio (2026.12.09-1-trixie1) trixie; urgency=medium
 
   * commit f240ded60398395a19e7303e114a1b3aaf0f3e00
