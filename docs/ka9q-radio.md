@@ -253,7 +253,7 @@ experimental; leave off for now.
 ### sap = (optional, default off)
 
 Enable the Session Announcement Protocol (SAP). Eventually this will
-make receiver streams visible to session browers in applications such
+make receiver streams visible to session browsers in applications such
 as VLC. Leave off for now.
 
 ### mode-file = (optional, default */usr/local/share/ka9q-radio/presets.conf*)

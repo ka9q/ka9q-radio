@@ -1,6 +1,6 @@
 # Decoding FT4 and FT8 with ka9q-radio
 With a wideband front end like the RX 888, *ka9q-radio* makes a very
-effective multiband FT4/FT8 skimmer, simultanously decoding and
+effective multiband FT4/FT8 skimmer, simultaneously decoding and
 reporting everything to the crowdsourced spotting site
 http://pskreporter.info.
 
@@ -108,7 +108,7 @@ can be changed in **ft8-decode​@.service**.
 Any number of *radiod* channels, from one or more *radiod* instances,
 may be sent to the same multicast group and they will all be handled.
 
-However, if multiple *radiod* instances receive the same frequncies
+However, if multiple *radiod* instances receive the same frequencies
 (e.g., from different antennas), their spool files would ordinarily
 have the same names. If this happens *ft8-record* appends a single
 digit to the file name just before the **.wav** suffix to try to make
