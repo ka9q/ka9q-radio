@@ -30,9 +30,6 @@
 #include "window.h"
 #include "sweep.h"
 
-char const *demod_name_from_type(enum demod_type type);
-int demod_type_from_name(char const *name);
-
 /**
 @brief Front end control block, one per radiod instance
 */

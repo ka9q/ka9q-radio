@@ -200,6 +200,8 @@ struct demodtab {
   char name[16];
 };
 extern struct demodtab const Demodtab[];
+char const *demod_name_from_type(enum demod_type type);
+int demod_type_from_name(char const *name);
 
 size_t encode_string(uint8_t **bp,enum status_type type,void const *buf,size_t buflen);
 int encode_eol(uint8_t **buf);
