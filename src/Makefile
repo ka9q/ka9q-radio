@@ -128,9 +128,10 @@ LIBSTATUS = status.o decode_status.o client_status.o sweep.o sweep_status.o
 
 ## installed for programs built outside this tree, which find them with "pkg-config ka9q-radio"
 # radio.h, import.h, avahi.h and every local header they include; config_paths.h is generated
+# client_status.h is how a client reads a status packet without including radio.h
 # Like every program here, one that uses them defines "int Verbose;"
 DEVLIBS = libradio.a libstatus.a libdsp.a
-DEVHEADERS = avahi.h config.h config_paths.h dcs.h defaults.h filter.h iir.h import.h ka9q-math.h misc.h multicast.h nco.h pll.h radio.h rtp.h status.h sweep.h timing.h window.h
+DEVHEADERS = avahi.h client_status.h config.h config_paths.h dcs.h defaults.h filter.h iir.h import.h ka9q-math.h misc.h multicast.h nco.h pll.h radio.h rtp.h status.h sweep.h timing.h window.h
 
 # radiod uses a lot of unique objects. It should probably move to its own directory
 RADIOD_OBJECTS = main.o audio.o avahi.o modes.o fm.o wfm.o linear.o spectrum.o radio.o n0.o radio_status.o rtcp.o libdsp.a libstatus.a libradio.a
