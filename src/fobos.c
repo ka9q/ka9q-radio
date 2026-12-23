@@ -26,11 +26,13 @@ on a per-channel basis by selecting output filter type BEAM and calling set_filt
 #include <strings.h>
 #include <sysexits.h>
 #include <stdatomic.h>
+#include <time.h>
 
 #include "config.h"
 #include "misc.h"
 #include "radio.h"
 #include "sched.h"
+#include "timing.h"
 #include "defaults.h"
 
 static float Power_alpha; // Exponential smoothing parameter for power estimation
@@ -48,6 +50,7 @@ static char const *Fobos_keys[] = {
   "lna_gain",
   "samprate",
   "serial",
+  "stall-timeout",
   "vga_gain",
   NULL
 };
@@ -79,6 +82,10 @@ struct sdrstate {
   float scale;                 // Scale samples for #bits and front end gain
   pthread_t monitor_thread;
   _Atomic enum state state;
+  _Atomic uint64_t samples_in; // complex samples received, for the stall watchdog
+  int64_t stall_timeout;       // ns without samples before giving up on the device; 0: never
+  pthread_t watchdog_thread;
+  bool watchdog_running;
 };
 
 #ifdef RAW
@@ -87,6 +94,7 @@ static void fobos_raw_callback(const uint16_t * restrict samples, uint32_t compl
 static void rx_callback(float * restrict buf, unsigned buf_length, void * restrict ctx);
 #endif
 static void *fobos_monitor(void *p);
+static void *fobos_watchdog(void *p);
 
 static int find_serial_position(const char *serials, const char *serialnumcfg) {
   if (serialnumcfg == NULL)
@@ -292,6 +300,15 @@ int fobos_setup(struct frontend *const frontend, dictionary const * const dictio
       fprintf(stderr, "fobos_rx_set_clk_source(%d): %s\n",clk_sourcecfg, fobos_rx_error_name(result));
     goto quit;
   }
+  {
+    // The Fobos can stop sending samples without leaving the USB bus, and radiod would then
+    // wait for ever. With no samples for this long it exits with EX_IOERR (74), for the
+    // service to reset the device and start it again. 0 turns it off
+    double const t = config_getdouble(dictionary, section, "stall-timeout", 5);
+    sdr->stall_timeout = isfinite(t) && t > 0 && t <= 3600 ? (int64_t)(t * BILLION) : 0;
+    if(!(isfinite(t) && t >= 0 && t <= 3600))
+      fprintf(stderr,"fobos: stall-timeout %g is not 0 to 3600 s: off\n",t);
+  }
   fprintf(stderr,"samprate %'lf Hz, tuner %'.3lf Hz, lna_gain %d (%d dB) vga_gain %d (%d dB)\n",
 	  frontend->samprate,
 	  frontend->frequency,
@@ -349,6 +366,37 @@ float fobos_gain(struct frontend * const frontend, float gain){
   frontend->rf_gain = 2 * vgain + (lna == 2 ? 16.0 : lna == 3 ? 33.0 : 0);
   return frontend->rf_gain;
 }
+// Stall watchdog: samples came and stopped, or (given three times as long) never began.
+// Exits with EX_IOERR (74), writing nothing: stderr may be a pipe that another thread
+// is holding or has filled, and a write could then block the exit. A thread of its
+// own that only reads the sample count, on the monotonic clock, so a step of the
+// wall clock can't cause or put off an exit
+static int64_t monotonic_ns(void){
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC,&ts);
+  return (int64_t)ts.tv_sec * BILLION + ts.tv_nsec;
+}
+static void *fobos_watchdog(void *p){
+  struct sdrstate * const sdr = (struct sdrstate *)p;
+  pthread_setname("fobos-watch");
+  uint64_t last = atomic_load(&sdr->samples_in);
+  int64_t moved = monotonic_ns(); // when the sample count last advanced
+  enum state s;
+  while((s = atomic_load(&sdr->state)) == RUNNING || s == STARTING){
+    struct timespec const tick = {.tv_sec = 0, .tv_nsec = 250 * 1000 * 1000};
+    nanosleep(&tick,NULL);
+    int64_t const now = monotonic_ns();
+    uint64_t const samples = atomic_load(&sdr->samples_in);
+    if(samples != last){
+      last = samples;
+      moved = now;
+    } else if(atomic_load(&sdr->state) == RUNNING
+	      && now - moved > (samples != 0 ? sdr->stall_timeout : 3 * sdr->stall_timeout))
+      _exit(EX_IOERR);
+  }
+  return NULL;
+}
+
 static void *fobos_monitor(void *p) {
   struct sdrstate *const sdr = (struct sdrstate *)p;
   assert(sdr != NULL);
@@ -624,6 +672,7 @@ static void fobos_raw_callback(uint16_t const * restrict samples, uint32_t sampc
   }
   write_cfilter(&frontend->in, NULL,sampcount); // Update write pointer, invoke FFT
   frontend->samp_since_over += sampcount; // implement overrange counts later
+  atomic_fetch_add_explicit(&sdr->samples_in, sampcount, memory_order_relaxed); // the stall watchdog's progress
   frontend->samples += sampcount;
 }
 #else // not RAW
@@ -656,6 +705,7 @@ static void rx_callback(float const * restrict buf, unsigned sampcount, void *ct
   write_cfilter(&frontend->in, NULL,sampcount); // Update write pointer, invoke FFT
   frontend->samples += sampcount;
   frontend->samp_since_over += sampcount; // implement overrange counts later
+  atomic_fetch_add_explicit(&sdr->samples_in, sampcount, memory_order_relaxed); // the stall watchdog's progress
 
   if (isfinite(in_energy))
     frontend->if_power += Power_alpha * (in_energy / sampcount - frontend->if_power);
@@ -672,7 +722,22 @@ int fobos_startup(struct frontend *const frontend) {
     usleep(10000); // 10 ms
   }
   sdr->scale = scale_AD(frontend);
-  pthread_create(&sdr->monitor_thread, NULL, fobos_monitor, sdr);
+  atomic_store(&sdr->samples_in,0); // a restart gets the start-up grace period again
+  int const m = pthread_create(&sdr->monitor_thread, NULL, fobos_monitor, sdr);
+  if(m != 0){
+    // No reader, so no samples, ever: exit for the service to restart radiod, as a failed read does
+    // (fobos_monitor). EX_OSERR (71), not the watchdog's 74: the device is fine, don't reset it
+    fprintf(stderr,"fobos: can't start the read thread: %s\n",strerror(m));
+    exit(EX_OSERR);
+  }
+  sdr->watchdog_running = false;
+  if(sdr->stall_timeout != 0){
+    int const e = pthread_create(&sdr->watchdog_thread, NULL, fobos_watchdog, sdr);
+    if(e != 0)
+      fprintf(stderr,"fobos: can't start the stall watchdog: %s; running without it\n",strerror(e));
+    else
+      sdr->watchdog_running = true;
+  }
   atomic_store(&sdr->state,RUNNING);
   fprintf(stderr, "fobos read thread running\n");
   return 0;
@@ -690,6 +755,10 @@ int fobos_shutdown(struct frontend *const frontend) {
   }
   fobos_rx_cancel_async(sdr->dev);
   pthread_join(sdr->monitor_thread,NULL);
+  if(sdr->watchdog_running){
+    pthread_join(sdr->watchdog_thread,NULL);
+    sdr->watchdog_running = false;
+  }
   atomic_store(&sdr->state,STOPPED);
   fprintf(stderr, "fobos read thread stopped\n");
   return 0;

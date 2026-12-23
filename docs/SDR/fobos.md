@@ -95,3 +95,31 @@ Integer, default 0. If 0 or 1 -> 0 dB; 2 -> +16 dB; 3 -> +33 dB (disregarded in 
 ### vga_gain (optional)
 
 Integer, default 0. 0 to +62 dB in 2 dB steps (disregarded in direct sample mode).
+
+### stall-timeout (optional)
+
+Decimal seconds, default 5, at most 3600; 0 turns it off, as does a value out
+of range (with a message). The watchdog checks four times a second. The Fobos can stop sending samples
+without leaving the USB bus, and radiod then waits for ever with every channel
+silent. Restarting radiod doesn't help; resetting the device (or unplugging it)
+does. With no samples for this long (three times as long if none have arrived
+since starting), radiod exits with status 74 (EX_IOERR), so that the service
+can reset the Fobos and start radiod again. It writes nothing as it exits: a
+blocked log pipe mustn't hold up the exit; systemd logs the status.
+
+For example, a drop-in (`sudo systemctl edit radiod@<instance>`):
+
+```
+[Service]
+ExecStopPost=+/bin/sh -c 'if [ "$$EXIT_STATUS" = 74 ]; then usbreset 16d0:132e; sleep 2; fi'
+```
+
+`16d0:132e` is the Fobos's USB vendor:product; `usbreset` is in the usbutils
+package. With more than one Fobos on the host, `usbreset 16d0:132e` resets
+only the first it finds: give it the device's bus/device number instead
+(`usbreset 002/004`, found from the device's serial number under
+/sys/bus/usb/devices). The service's own `Restart=` then starts radiod again. (If radiod can't
+start its read thread at all, it exits with 71, EX_OSERR, instead: the
+service restarts it without resetting the device.) If a USB reset
+doesn't revive the device, a port power cycle may (uhubctl, where the hub
+supports it).
