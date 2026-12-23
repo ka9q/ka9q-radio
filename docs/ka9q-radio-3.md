@@ -336,7 +336,7 @@ FM only. Enable digital-coded squelch for a standard three-digit octal DCS code,
 
 ### ctcss-notch = 0
 
-FM only. When non-zero, remove a CTCSS tone of this frequency (Hz, 60 to 260) from the output audio, before PCM or Opus encoding, so that recordings and listeners don't hear it. It is independent of `tone`: it doesn't enable tone squelch, and when both are set, tone and DCS squelch see the audio before the notch. Every receiver of the stream gets the filtered audio, so a client that detects the tone from the audio (such as *monitor*) won't find it; leave this off, or configure a second, unfiltered channel, where the tone is needed. `0` (the default) turns it off, which also overrides a preset that sets it. Not applied to wideband FM.
+FM only. When non-zero, remove a CTCSS tone of this frequency (Hz, 60 to 260) from the output audio, before PCM or Opus encoding, so that recordings and listeners don't hear it. It is independent of `tone`: it doesn't enable tone squelch, and when both are set, tone and DCS squelch see the audio before the notch. Every receiver of the stream gets the filtered audio, so a client that detects the tone from the audio (such as *monitor*) may no longer detect it reliably; leave this off, or configure a second, unfiltered channel, where the tone is needed. `0` (the default) turns it off, which also overrides a preset that sets it. Not applied to wideband FM.
 
 ### pacing = on | off
 

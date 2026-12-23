@@ -439,7 +439,7 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     if(isfinite(notch) && (notch == 0 || (notch >= 60 && notch <= 260)))
       chan->fm.notch_freq = notch;
     else
-      fprintf(stderr,"%s: ctcss-notch must be 0 (off) or a tone frequency from 60 to 260 Hz; ignored\n",chan->name);
+      fprintf(stderr,"[%s] ctcss-notch must be 0 (off) or a tone frequency from 60 to 260 Hz; ignored\n",sname);
   }
   {
     char const *cp = config_getstring(table,sname,"dcs",NULL);
