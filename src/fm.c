@@ -56,6 +56,7 @@ int demod_fm(void *arg){
   init_dcs_decoder(&dcs,(float)samprate);
   float const alpha = -(float)expm1(-Blocktime / 1.0); // Smoothing for estimated frequency offset
   assert(isfinite(alpha) && alpha > 0.0f && alpha <= 1.0f);
+  struct audio_notch notch = {0};
   float deemph_state = 0;
   int squelch_state = 0; // Number of blocks for which squelch remains open
   int const pl_integrate_samples = (int)lrint(samprate * 0.24f); // 240 milliseconds (spec is < 250 ms). 12 blocks @ 24 kHz
@@ -155,6 +156,7 @@ int demod_fm(void *arg){
       chan->output.power = 0;  // don't keep resending previous value
       /* fallthrough */
     case 0: // squelch completely closed
+      notch = (struct audio_notch){0}; // the next transmission doesn't hear this one's tone
       send_output(chan,NULL,N,squelch_state == 0);
       continue;
     }
@@ -294,6 +296,7 @@ int demod_fm(void *arg){
       }
       if(tone_mute){
 	chan->output.power = 0;
+	notch = (struct audio_notch){0};
 	send_output(chan,NULL,N,true); // Keep track of timestamps and mute state
 	continue;
       }
@@ -301,6 +304,7 @@ int demod_fm(void *arg){
     if(chan->fm.dcs_code != 0 &&
        !dcs_decoder_matches(&dcs,chan->fm.dcs_code,chan->fm.dcs_inverted)){
       chan->output.power = 0;
+      notch = (struct audio_notch){0};
       send_output(chan,NULL,N,true);
       continue;
     }
@@ -313,6 +317,13 @@ int demod_fm(void *arg){
 	baseband[n] = deemph_state;
       }
     }
+    // Remove a configured CTCSS tone from the output audio only: tone and DCS squelch above
+    // see the unfiltered discriminator output
+    if(chan->fm.notch_freq != 0){
+      for(int n = 0; n < N; n++)
+        baseband[n] = apply_audio_notch(&notch,baseband[n],chan->fm.notch_freq,samprate);
+    } else
+      notch = (struct audio_notch){0}; // turned off: turned on again, it starts afresh
     // Compute audio output level
     // Constant gain used by FM only; automatically adjusted by AGC in linear modes
     // We do this in the loop because BW can change

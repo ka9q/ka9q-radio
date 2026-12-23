@@ -83,4 +83,20 @@ void setIIRlp(struct iir * const iir,float f);
 void setIIRdc(struct iir * const iir);
 struct notchfilter *notch_create(float,float);
 
+// Fixed-frequency audio notch (e.g. a CTCSS tone), sample by sample.
+// The filter restarts whenever the frequency changes, so a new tone doesn't inherit another's state
+struct audio_notch {
+  struct iir filter;
+  float frequency;
+};
+static inline float apply_audio_notch(struct audio_notch *state,float sample,float hz,float samprate){
+  if(hz != state->frequency){
+    state->filter = (struct iir){0};
+    state->frequency = hz;
+    if(hz > 0)
+      setIIRnotch(&state->filter,hz / samprate);
+  }
+  return hz > 0 ? applyIIR(&state->filter,sample) : sample;
+}
+
 #endif

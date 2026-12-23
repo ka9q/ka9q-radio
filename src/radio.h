@@ -219,6 +219,7 @@ struct channel {
     float modbw;            // configured modulation bandwidth, e,g, 3 kHz for NBFM
     float pdeviation;       // measured frequency deviation Hz (FM)
     float tone_freq;        // PL tone squelch frequency
+    float notch_freq;       // CTCSS tone removed from the output audio, Hz; zero disables
     float tone_deviation;   // Measured deviation of tone
     int dcs_code;           // DCS code in decimal-octal notation; zero disables
     bool dcs_inverted;       // DCS inverted-polarity setting

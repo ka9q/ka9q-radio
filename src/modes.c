@@ -100,6 +100,7 @@ char const *Channel_keys[] = {
   "channels",
   "conj",
   "ctcss",
+  "ctcss-notch",
   "dcs",
   "dcs0",
   "dcs1",
@@ -432,6 +433,13 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
       fprintf(stderr,"%s: Tone %.1f out of range\n",chan->name,tone);
     else
       chan->fm.tone_freq = tone;
+  }
+  {
+    float const notch = config_getfloat(table,sname,"ctcss-notch",chan->fm.notch_freq);
+    if(isfinite(notch) && (notch == 0 || (notch >= 60 && notch <= 260)))
+      chan->fm.notch_freq = notch;
+    else
+      fprintf(stderr,"%s: ctcss-notch must be 0 (off) or a tone frequency from 60 to 260 Hz; ignored\n",chan->name);
   }
   {
     char const *cp = config_getstring(table,sname,"dcs",NULL);
