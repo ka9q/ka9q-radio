@@ -8,6 +8,7 @@ bindir        ?= $(exec_prefix)/bin
 sbindir       ?= $(exec_prefix)/sbin
 libdir        ?= $(exec_prefix)/lib
 datadir       ?= $(prefix)/share
+includedir    ?= $(prefix)/include
 sysconfdir    ?= /etc
 localstatedir ?= /var
 pkgdatadir    ?= $(datadir)/ka9q-radio
@@ -18,7 +19,7 @@ udevdir       ?= $(sysconfdir)/udev/rules.d
 
 UNAME_S := $(shell uname -s)
 
-export prefix exec_prefix bindir sbindir libdir datadir sysconfdir
+export prefix exec_prefix bindir sbindir libdir datadir includedir sysconfdir
 export localstatedir pkgdatadir pkglibdir statedir mandir udevdir
 
 PKG_CONFIG_PATH=

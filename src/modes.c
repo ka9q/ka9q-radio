@@ -289,7 +289,7 @@ int loadpreset(chan_t *chan,dictionary const *table,char const *sname){
     char const *cp = config_getstring(table,sname,"encoding",NULL);
     if(cp){
       int e = parse_encoding(cp);
-      if(e != NO_ENCODING)
+      if(e != NO_ENCODING && e != VOCODER_FRAMES) // radiod doesn't make vocoder frames
 	chan->output.encoding = e;
       else
 	fprintf(stderr,"%s: invalid encoding %s\n",chan->name,cp);

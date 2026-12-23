@@ -133,10 +133,10 @@ void *dataproc(void *arg){
     }
     sp->packets++;
     sp->last_active = gps_time_ns();
-    // Discard packets with unknown encoding
+    // Discard packets with unknown encoding, or that aren't audio
     // This will happen before the first status arrives
     enum encoding const encoding = sp->pt_table[pkt->rtp.type].encoding;
-    if(encoding == NO_ENCODING || encoding == AX25)
+    if(encoding == NO_ENCODING || encoding == AX25 || encoding == VOCODER_FRAMES)
       continue;
 
     // Insert onto queue sorted by sequence number, wake up thread

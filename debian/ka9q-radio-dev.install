@@ -1,0 +1,4 @@
+# ka9q-radio-dev.install
+usr/include/ka9q-radio
+usr/lib/ka9q-radio/*.a
+usr/lib/pkgconfig/ka9q-radio.pc
