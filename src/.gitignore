@@ -1,4 +1,5 @@
 config_paths.h
+ka9q-radio.pc
 sine.c
 *.o
 *.d

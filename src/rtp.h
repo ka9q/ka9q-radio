@@ -37,6 +37,7 @@ enum encoding {
   F16BE,
   MULAW,
   ALAW,
+  VOCODER_FRAMES,  // Digital voice frames (IMBE, AMBE) from a decoder, not made by radiod
   UNUSED_ENCODING, // Sentinel, not used
 };
 
@@ -146,6 +147,7 @@ uint8_t *gen_rr(uint8_t *output,size_t bufsize,uint32_t ssrc,struct rtcp_rr cons
 extern struct pt_table PT_table[];
 extern int const Opus_pt; // Allow dynamic setting in the future
 extern int const AX25_pt;
+extern int const Vocoder_pt;
 
 // Allowable Opus block durations, millisec * 10
 extern int Opus_blocksizes[];

@@ -143,11 +143,13 @@ struct pt_table PT_table[128] = {
 };
 
 #define AX25_PT (96)  // NON-standard payload type for my raw AX.25 frames - clean this up and remove
+#define VOCODER_PT (97) // NON-standard payload type for the vocoder frames of digital voice decoders
 #define OPUS_PT (111) // Hard-coded NON-standard payload type for OPUS (should be dynamic with sdp)
 
 
 int const Opus_pt = OPUS_PT;
 int const AX25_pt = AX25_PT;
+int const Vocoder_pt = VOCODER_PT;
 
 // Add an encoding to the RTP payload type table
 // The mappings are typically extracted from a radiod status channel and kept in a table so they can
@@ -272,7 +274,7 @@ enum encoding encoding_from_pt(int const type){
 static pthread_mutex_t PT_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 int pt_from_info(int samprate,int channels,enum encoding encoding){
-  if(samprate <= 0 || channels <= 0 || channels > 2 || encoding == NO_ENCODING || encoding >= UNUSED_ENCODING)
+  if(samprate <= 0 || channels <= 0 || channels > 2 || encoding == NO_ENCODING || encoding == VOCODER_FRAMES || encoding >= UNUSED_ENCODING)
     return -1;
 
   if(encoding == OPUS || encoding == OPUS_VOIP){
@@ -332,6 +334,8 @@ char const *encoding_string(enum encoding e){
     return "pcmu";
   case ALAW:
     return "pcma";
+  case VOCODER_FRAMES:
+    return "vocoder-frames";
   }
 }
 enum encoding parse_encoding(char const *str){
@@ -357,6 +361,8 @@ enum encoding parse_encoding(char const *str){
     return MULAW;
   else if (strcasecmp(str, "alaw") == 0 || strcasecmp(str, "pcma") == 0)
     return ALAW;
+  else if(strcasecmp(str,"vocoder-frames") == 0)
+    return VOCODER_FRAMES;
   else
     return NO_ENCODING;
 }

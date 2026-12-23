@@ -512,7 +512,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case OUTPUT_ENCODING:
       {
 	enum encoding const encoding = decode_int(cp,optlen);
-	if(encoding < 0 || encoding >= UNUSED_ENCODING || encoding == AX25)
+	if(encoding < 0 || encoding >= UNUSED_ENCODING || encoding == AX25 || encoding == VOCODER_FRAMES)
 	  break;
 
 	// Opus can handle only a certain set of sample rates, and it operates at 48K internally

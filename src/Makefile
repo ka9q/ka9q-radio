@@ -29,6 +29,7 @@ bindir        ?= $(exec_prefix)/bin
 sbindir       ?= $(exec_prefix)/sbin
 libdir        ?= $(exec_prefix)/lib
 datadir       ?= $(prefix)/share
+includedir    ?= $(prefix)/include
 confdir	      ?= /etc/radio
 localstatedir ?= /var
 pkgdatadir    ?= $(datadir)/ka9q-radio
@@ -94,12 +95,6 @@ IS_GCC_NOT_CLANG := $(shell \
 
 
 HAS_PIGPIO := $(shell printf '\043include <pigpio.h>\n' | $(CC) $(CPPFLAGS) -E - >/dev/null 2>&1 && echo 1)
-# mbelib (github.com/szechyjs/mbelib), optional: p25d's IMBE vocoder for voice output
-HAS_MBELIB := $(shell printf '\043include <mbelib.h>\n' | $(CC) $(CPPFLAGS) $(INCLUDES) -E - >/dev/null 2>&1 && echo 1)
-ifeq ($(HAS_MBELIB),1)
-   MBELIB_CPPFLAGS = -DHAVE_MBELIB=1
-   MBELIB_LIBS = -lmbe
-endif
 
 ifeq ($(BUILD),debug)
      DOPTS += -g
@@ -123,15 +118,19 @@ COPTS += -D_GNU_SOURCE=1
 
 CFLAGS += $(DOPTS) $(ARCHOPTS) $(COPTS) $(INCLUDES)
 
-DAEMONS = aprs aprsfeed cwd p25d packetd radiod wait-for-lan
+DAEMONS = aprs aprsfeed cwd packetd radiod wait-for-lan
 EXECS = ctcss control fft-gen jt-decoded metadump monitor opussend pcmrecord pcmsend powers tune wd-record
 
 ## library elements
-LIBRADIO = parse.o timing.o misc.o multicast.o rtp.o config.o sched.o
+LIBRADIO = parse.o timing.o misc.o multicast.o rtp.o config.o sched.o avahi.o avahi_browse.o
 LIBDSP = kernels.o filter.o iir.o window.o osc.o pll.o sine.o sincospi.o sincospif.o dcs.o
-# shared by the digital mode decoders
-LIBDIGITAL = dsync.o dfec.o rs63.o p25p1.o p25p1unit.o p25msg.o p25p1msg.o p25trunk.o p25p2.o p25p2unit.o p25p2mac.o p25alias.o
 LIBSTATUS = status.o decode_status.o client_status.o sweep.o sweep_status.o
+
+## installed for programs built outside this tree, which find them with "pkg-config ka9q-radio"
+# radio.h, import.h, avahi.h and every local header they include; config_paths.h is generated
+# Like every program here, one that uses them defines "int Verbose;"
+DEVLIBS = libradio.a libstatus.a libdsp.a
+DEVHEADERS = avahi.h config.h config_paths.h dcs.h defaults.h filter.h iir.h import.h ka9q-math.h misc.h multicast.h nco.h pll.h radio.h rtp.h status.h sweep.h timing.h window.h
 
 # radiod uses a lot of unique objects. It should probably move to its own directory
 RADIOD_OBJECTS = main.o audio.o avahi.o modes.o fm.o wfm.o linear.o spectrum.o radio.o n0.o radio_status.o rtcp.o libdsp.a libstatus.a libradio.a
@@ -141,8 +140,8 @@ RADIOD_OBJECTS = main.o audio.o avahi.o modes.o fm.o wfm.o linear.o spectrum.o r
 # header-change rebuild dependencies even for optional drivers
 # (bladerf, fobos, hackrf, hydrasdr, sdrplay, ...) whose targets
 # are gated by ENABLE_*.
-HFILES = attr.h ax25.h bandplan.h chanctl.h client_status.h conf.h config_paths.h config.h dcs.h decimate.h defaults.h dfec.h digital.h ezusb.h fcd.h fcdhidcmd.h filter.h hidapi.h iir.h misc.h monitor.h morse.h multicast.h nco.h osc.h p25alias.h p25audio.h p25msg.h p25p1.h p25p1msg.h p25p1unit.h p25p2.h p25p2mac.h p25p2unit.h p25trunk.h pll.h radio.h rational.h rs63.h rx888.h si5351.h status.h sweep.h timing.h
-CFILES = airspy.c airspyhf.c aprs.c aprsfeed.c attr.c audio.c avahi_browse.c avahi.c ax25.c bandplan.c bladerf.c chanctl.c client_status_test.c client_status.c config.c control.c ctcss.c cwd.c dcs.c decimate.c decode_status.c dfec.c dsync.c dump.c ezusb.c fcd.c fft-gen.c filter_skip_test.c filter.c fm.c fobos.c funcube.c hackrf.c hid-libusb.c hydrasdr.c iir.c jt-decoded.c linear.c main.c makesine.c metadump.c misc.c modes.c monitor-data.c monitor-display.c monitor-repeater.c monitor.c morse.c multicast.c n0.c opusd.c opussend.c osc.c p25alias.c p25audio.c p25d.c p25msg.c p25p1.c p25p1msg.c p25p1unit.c p25p2.c p25p2mac.c p25p2unit.c p25trunk.c packetd.c pcmcat.c pcmrecord.c pcmsend.c pcmspawn.c pll.c powers.c radio_status.c radio.c rdsd.c rs63.c rtcp.c rtlsdr.c rtp.c rv.c rx888_boot.c rx888.c sdrplay.c set_xcvr.c setfilt.c show-pkt.c show-sig.c si5351.c sig_gen.c sincospi.c sincospif.c sine.c spectrum.c status.c stereod.c sweep_status.c sweep_test.c sweep.c tune.c wd-record.c wfm.c window.c
+HFILES = attr.h ax25.h bandplan.h client_status.h conf.h config_paths.h config.h dcs.h decimate.h defaults.h ezusb.h fcd.h fcdhidcmd.h filter.h hidapi.h iir.h misc.h monitor.h morse.h multicast.h nco.h osc.h pll.h radio.h rational.h rx888.h si5351.h status.h sweep.h timing.h
+CFILES = airspy.c airspyhf.c aprs.c aprsfeed.c attr.c audio.c avahi_browse.c avahi.c ax25.c bandplan.c bladerf.c client_status_test.c client_status.c config.c control.c ctcss.c cwd.c dcs.c decimate.c decode_status.c dump.c ezusb.c fcd.c fft-gen.c filter_skip_test.c filter.c fm.c fobos.c funcube.c hackrf.c hid-libusb.c hydrasdr.c iir.c jt-decoded.c linear.c main.c makesine.c metadump.c misc.c modes.c monitor-data.c monitor-display.c monitor-repeater.c monitor.c morse.c multicast.c n0.c opusd.c opussend.c osc.c packetd.c pcmcat.c pcmrecord.c pcmsend.c pcmspawn.c pll.c powers.c radio_status.c radio.c rdsd.c rtcp.c rtlsdr.c rtp.c rv.c rx888_boot.c rx888.c sdrplay.c set_xcvr.c setfilt.c show-pkt.c show-sig.c si5351.c sig_gen.c sincospi.c sincospif.c sine.c spectrum.c status.c stereod.c sweep_status.c sweep_test.c sweep.c tune.c wd-record.c wfm.c window.c
 
 ## hardware plug-in module enables
 # The software signal generator front end is build by default. Others are added by the ENABLE_* options below
@@ -211,7 +210,7 @@ ifeq ($(HAS_PIGPIO),1)
 endif
 
 .PHONY: clean all install uninstall dynamics purge
-all: $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
+all: $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS) $(DEVLIBS) ka9q-radio.pc
 
 ## other targets
 install: all
@@ -219,18 +218,25 @@ install: all
 	if [ -n "$(DYNAMIC_DRIVERS)" ]; then install -m 0755 $(DYNAMIC_DRIVERS) $(DESTDIR)$(pkglibdir); fi
 	install -m 0755 $(DAEMONS) $(DESTDIR)$(sbindir)
 	install -m 0755 $(EXECS) $(DESTDIR)$(bindir)
+	install -d -m 0755 $(DESTDIR)$(includedir)/ka9q-radio $(DESTDIR)$(libdir)/pkgconfig
+	install -m 0644 $(DEVHEADERS) $(DESTDIR)$(includedir)/ka9q-radio
+	install -m 0644 $(DEVLIBS) $(DESTDIR)$(pkglibdir)
+	install -m 0644 ka9q-radio.pc $(DESTDIR)$(libdir)/pkgconfig
 ifeq ($(strip $(DEB_BUILD_ARCH))$(UNAME_S),Linux)
 	setcap cap_net_admin+ep $(DESTDIR)$(bindir)/monitor
 endif
 
 clean:
-	rm -f *.o *.a *.d *.so config_paths.h sine.c makesine filter_skip_test sweep_test client_status_test $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
+	rm -f *.o *.a *.d *.so config_paths.h ka9q-radio.pc sine.c makesine filter_skip_test sweep_test client_status_test $(DAEMONS) $(EXECS) $(DYNAMIC_DRIVERS)
 
 uninstall:
 	rm -f $(addprefix $(DESTDIR)$(sbindir)/,$(DAEMONS))
 	rm -f $(addprefix $(DESTDIR)$(bindir)/,$(EXECS))
-	rm -f $(addprefix $(DESTDIR)$(pkglibdir)/,$(DYNAMIC_DRIVERS))
+	rm -f $(addprefix $(DESTDIR)$(pkglibdir)/,$(DYNAMIC_DRIVERS) $(DEVLIBS))
+	rm -f $(addprefix $(DESTDIR)$(includedir)/ka9q-radio/,$(DEVHEADERS))
+	rm -f $(DESTDIR)$(libdir)/pkgconfig/ka9q-radio.pc
 	-rmdir $(DESTDIR)$(pkglibdir) 2>/dev/null || true
+	-rmdir $(DESTDIR)$(includedir)/ka9q-radio 2>/dev/null || true
 
 purge:
 	@test "$(CONFIRMED)" = "1" || { \
@@ -243,6 +249,9 @@ purge:
 	if [ -n "$(DESTDIR)$(bindir)" ]; then \
 		cd $(DESTDIR)$(bindir) && rm -f $(EXECS); \
 	fi
+	rm -f $(addprefix $(DESTDIR)$(includedir)/ka9q-radio/,$(DEVHEADERS))
+	rm -f $(DESTDIR)$(libdir)/pkgconfig/ka9q-radio.pc
+	-rmdir $(DESTDIR)$(includedir)/ka9q-radio 2>/dev/null || true
 	if [ -n "$(DESTDIR)$(pkglibdir)" ]; then \
 		rm -rf $(DESTDIR)$(pkglibdir); \
 	fi
@@ -288,11 +297,6 @@ opusd: opusd.o avahi.o libradio.a
 
 opussend: opussend.o libradio.a
 	$(CC) $(LDFLAGS) -o $@ $^ -lopus -lportaudio $(LDLIBS)
-
-p25d: p25d.o p25audio.o chanctl.o avahi.o libdigital.a libdsp.a libstatus.a libradio.a
-	$(CC) $(LDFLAGS) -o $@ $^ $(MBELIB_LIBS) $(LDLIBS)
-
-p25audio.o: CPPFLAGS += $(MBELIB_CPPFLAGS)
 
 packetd: packetd.o ax25.o avahi.o libdsp.a libstatus.a libradio.a
 	$(CC) $(LDFLAGS) -o $@ $^ -lfftw3f_threads -lfftw3f $(LDLIBS)
@@ -405,9 +409,6 @@ libdsp.a: $(LIBDSP)
 libstatus.a: $(LIBSTATUS)
 	ar rsv $@ $?
 
-libdigital.a: $(LIBDIGITAL)
-	ar rsv $@ $?
-
 ifeq ($(IS_GCC_NOT_CLANG),yes)
 monitor-data.o: CFLAGS += -Wno-clobbered
 endif
@@ -432,6 +433,29 @@ config_paths.h: Makefile
 	@printf '#define GIT_VERSION "%s"\n' "$$(git describe --always --dirty --tags | $(esc))" >> $@
 	@printf '#define GIT_REMOTE_URL "%s"\n' "$$(git remote get-url origin  | $(esc))" >> $@
 	@printf '#endif\n' >> $@
+
+# For programs built outside this tree. Paths under $(prefix) are written relative to it, so
+# pkg-config --define-variable=prefix=... finds a staged install
+# FFTW is named because libdsp.a's filter.o needs it; it is not in LDLIBS, each program here names it for itself
+pcpath = $(patsubst $(prefix)/%,$${prefix}/%,$(1))
+ka9q-radio.pc: Makefile
+	echo "make $@"
+	@printf 'prefix=%s\n' '$(prefix)' > $@
+	@printf 'exec_prefix=%s\n' '$(patsubst $(prefix),$${prefix},$(call pcpath,$(exec_prefix)))' >> $@
+	@printf 'bindir=%s\n' '$(call pcpath,$(bindir))' >> $@
+	@printf 'sbindir=%s\n' '$(call pcpath,$(sbindir))' >> $@
+	@printf 'libdir=%s\n' '$(call pcpath,$(libdir))' >> $@
+	@printf 'includedir=%s\n' '$(call pcpath,$(includedir))' >> $@
+	@printf 'pkglibdir=%s\n' '$(call pcpath,$(pkglibdir))' >> $@
+	@printf 'pkgdatadir=%s\n' '$(call pcpath,$(pkgdatadir))' >> $@
+	@printf 'confdir=%s\n' '$(confdir)' >> $@
+	@printf 'statedir=%s\n\n' '$(statedir)' >> $@
+	@printf 'Name: ka9q-radio\n' >> $@
+	@printf 'Description: status, control and RTP stream library for clients of radiod\n' >> $@
+	@printf 'URL: https://github.com/ka9q/ka9q-radio\n' >> $@
+	@printf 'Version: %s\n' "$$(git describe --always --dirty --tags 2>/dev/null || echo unknown)" >> $@
+	@printf 'Cflags: %s\n' '-I$${includedir}/ka9q-radio -D_GNU_SOURCE=1 $(filter -I%,$(INCLUDES))' >> $@
+	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) -lfftw3f_threads -lfftw3f $(LDLIBS)' >> $@
 
 sine.c: makesine
 	./makesine > sine.c

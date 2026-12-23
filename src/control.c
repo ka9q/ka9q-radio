@@ -1208,7 +1208,7 @@ static int process_keyboard(chan_t *chan,uint8_t **bpp,int c){
       char prompt[100] = {0};
       strlcat(prompt,"Output encoding [", sizeof prompt);
       for(int i = 0; i < UNUSED_ENCODING; i++){
-	if(i == AX25)
+	if(i == AX25 || i == VOCODER_FRAMES)
 	  continue;
 	if(i != 0)
 	  strlcat(prompt, " ", sizeof prompt);

@@ -86,6 +86,15 @@ Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: Command-line tools for ka9q-radio
  Shell command line tools for interacting with ka9q-radio over the net
 
+Package: ka9q-radio-dev
+Section: libdevel
+Architecture: any
+Depends: ${misc:Depends}, libbsd-dev, libfftw3-dev, libiniparser-dev, libopus-dev
+Description: Headers and static libraries for clients of ka9q-radio
+ For building programs outside the ka9q-radio source that send commands to
+ radiod and receive its status and RTP streams. Includes a pkg-config file;
+ "pkg-config --cflags --libs ka9q-radio" says how to compile and link.
+
 Package: ka9q-radio-airspy
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}
@@ -211,13 +220,3 @@ Depends: ka9q-radio, ka9q-radio-airspy, ka9q-radio-airspyhf, ka9q-radio-bladerf,
 Description: meta package for all components of ka9q-radio
  Brings in the works: radiod, control, monitor, command line tools, device plugins, ft8/4 decoder,
  but not ka9q-web or ka9q-radio-repeater
-
-Package: ka9q-radio-p25
-Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, systemd, ka9q-radio-common
-Description: P25 decoder for ka9q-radio
- Decodes APCO Project 25 Phase 1 and Phase 2 control, voice and
- conventional channels from radiod I/Q multicast streams, logs trunking
- messages and data units, and follows trunked calls by asking radiod for
- their voice channels. When built with mbelib it also sends the speech of
- unencrypted calls as an RTP stream that monitor plays and pcmrecord records.

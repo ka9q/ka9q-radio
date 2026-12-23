@@ -1856,6 +1856,9 @@ static void input_loop(){
       if(sp == NULL)
 	goto datadone;
 
+      if(sp->encoding == AX25 || sp->encoding == VOCODER_FRAMES)
+	goto datadone; // Not audio
+
       if(sp->prev != NULL){
 	// Move to top of list to speed later lookups
 	sp->prev->next = sp->next;
