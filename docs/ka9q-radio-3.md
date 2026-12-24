@@ -334,6 +334,10 @@ FM only. When non-zero, enable a tone squelch for the specified tone frequency (
 
 FM only. Enable digital-coded squelch for a standard three-digit octal DCS code, for example `023`. Prefix the code with `I` for inverted polarity (`I023`); the default is normal polarity. `off` disables DCS squelch. DCS and CTCSS may both be specified; when both are set, both must match to open the audio. For frequency lists, use `dcs` with `freq`/`raster`, or `dcs0` through `dcs9` alongside the corresponding numbered frequency list. Because DCS words repeat without a separate frame sync, some code/polarity pairs are cyclic aliases; a decoder cannot distinguish those equivalent streams.
 
+### ctcss-notch = 0
+
+FM only. When non-zero, remove a CTCSS tone of this frequency (Hz, 60 to 260) from the output audio, before PCM or Opus encoding, so that recordings and listeners don't hear it. It is independent of `tone`: it doesn't enable tone squelch, and when both are set, tone and DCS squelch see the audio before the notch. Every receiver of the stream gets the filtered audio, so a client that detects the tone from the audio (such as *monitor*) may no longer detect it reliably; leave this off, or configure a second, unfiltered channel, where the tone is needed. `0` (the default) turns it off, which also overrides a preset that sets it. Not applied to wideband FM.
+
 ### pacing = on | off
 
 When on, add a delay after each transmitted Ethernet data packet to help avoid overrunning switches or hosts with
