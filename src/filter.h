@@ -65,9 +65,7 @@ struct filter_in {
   struct rc input_read_pointer;      // For FFT input
   fftwf_plan fwd_plan;               // FFT (time -> frequency)
 
-#if defined(__linux__) && defined(SYS_futex)
-  _Atomic uint32_t completion_counter;
-#else
+#if !defined(__linux__) || !defined(SYS_futex)
   pthread_mutex_t filter_mutex;      // Synchronization for sequence number
   pthread_cond_t filter_cond;
 #endif
@@ -105,9 +103,6 @@ struct filter_out {
   bool beam;                 // Use complex weights alpha and beta
   bool isb;                  // Unpack LSB and USB -> I and Q
   bool init;                 // response_mutex has been initialized
-#if defined(__linux__) && defined(SYS_futex)
-  uint32_t futex_mask;       // Allow skipping of wakeups
-#endif
 };
 
 int create_filter_input(struct filter_in *,int const L,int const M, enum filtertype const in_type, int nd);

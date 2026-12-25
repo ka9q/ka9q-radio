@@ -435,13 +435,6 @@ int create_filter_output(struct filter_out *slave,struct filter_in * master,int 
   // N / L = Total FFT points / time domain points
   int const N = master->ilen + master->impulse_length - 1;
   int const L = master->ilen;
-#if defined(__linux__) && defined(SYS_futex)
-  // for future experimentation
-  // 0x55555555 or 0xaaaaaaaa means "wake up only every other frame (2 phases)"
-  // 0x49249249 wake every 3rd frame (approximately)
-  // 0x11111111 / 0x22222222 / 0x44444444 / 0x88888888 means wake on every 4th frame (4 phases), etc
-  slave->futex_mask = 0xffffffff; // Always wake for now
-#endif
   slave->olen = len;
   slave->points = (int)((long)len * N / L);
   if(((long)len * N % L) != 0){
@@ -672,9 +665,7 @@ void *run_fft(void *p){
     int const in = job->jobnum % f->nd;
     atomic_store_explicit(&f->completed_jobs[in], job->jobnum, memory_order_release);
 #if defined(__linux__) && defined(SYS_futex)
-    uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
-    uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completed_jobs[in], FUTEX_PRIVATE_FLAG | FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
 #else
     // Use conventional posix condition variable and mutex
     pthread_mutex_lock(&f->filter_mutex);
@@ -736,9 +727,7 @@ int execute_filter_input(struct filter_in * const f){
     f->samples_by_job[in] = f->sample_index;
     atomic_store_explicit(&f->completed_jobs[in], jobnum, memory_order_release);
 #if defined(__linux__) && defined(SYS_futex)
-    uint32_t phase = atomic_fetch_add_explicit(&f->completion_counter, 1, memory_order_release);
-    uint32_t mask = 1U << (phase & 31);
-    syscall(SYS_futex, &f->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAKE_BITSET, INT_MAX, NULL, NULL, mask);
+    syscall(SYS_futex, &f->completed_jobs[in], FUTEX_PRIVATE_FLAG | FUTEX_WAKE, INT_MAX, NULL, NULL, 0);
 #else
     pthread_mutex_lock(&f->filter_mutex);
     pthread_cond_broadcast(&f->filter_cond);
@@ -840,35 +829,36 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
     uint32_t curjob;
 #if defined(__linux__) && defined(SYS_futex)
     while(true){
-      uint32_t const notification = atomic_load_explicit(&master->completion_counter, memory_order_acquire);
       curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire);
       if((int)(curjob - slave->next_jobnum) >= 0)
 	break; // it's ready, or we've fallen behind
-      int const ret = syscall(SYS_futex, &master->completion_counter, FUTEX_PRIVATE_FLAG | FUTEX_WAIT_BITSET, notification, NULL, NULL, slave->futex_mask);
+      int const ret = syscall(SYS_futex, &master->completed_jobs[in], FUTEX_PRIVATE_FLAG | FUTEX_WAIT, curjob, NULL, NULL, 0);
       (void)ret;
-      assert(ret == 0 || errno == EAGAIN || errno == EINTR || errno == ETIMEDOUT);
+      assert(ret == 0 || errno == EAGAIN || errno == EINTR);
     }
 #else
     curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire);
     if((int)(curjob - slave->next_jobnum) < 0){
       pthread_mutex_lock(&master->filter_mutex);
-      while(curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire),
-	    (int)(slave->next_jobnum - curjob) > 0) // re-read completed jobs
+      while(true){
+	curjob = atomic_load_explicit(&master->completed_jobs[in], memory_order_acquire);
+	if((int)(curjob - slave->next_jobnum) >= 0)
+	  break;  // ready to read
 	pthread_cond_wait(&master->filter_cond, &master->filter_mutex);
+      }
       pthread_mutex_unlock(&master->filter_mutex);
     }
 #endif
     // can have values 0, master->nd, 2*master->nd, ...
     int const blocks_behind = (int)(curjob - slave->next_jobnum);
     if(blocks_behind >= (int)(2 * master->nd)){
-      // Too far behind, just reset and continue with what's there
+      // Too far behind, just reset and continue with what's there, don't emit zeroes
       // I suppose I could look for the oldest available block
       slave->block_drops += blocks_behind; // there's a minor race here that might undercount the dropped blocks, but no big deal
       slave->blocks_skipped = blocks_behind; // no output for these; the caller must advance its timestamps by them
       slave->next_jobnum = curjob;
     } else if(blocks_behind >= (int)master->nd){
       // the fft writer has lapped the ring buffer. Return a block of zeros and count a drop
-      // Need to limit this in case the thread was suspended for a long time, eg, because the front end was out of range
       slave->block_drops++;
       slave->next_jobnum++;
       if(slave->output_buffer.r != NULL)
@@ -905,8 +895,8 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   if(master->in_type == COMPLEX && slave->out_type == COMPLEX){
     // Complex -> complex (e.g., fobos (in VHF/UHF mode), funcube, airspyhf, sdrplay)
     // Preconditions: s_bins > 0, m_bins > 0; dst does not alias either input.
-    const int lo = -(m_bins / 2);
-    const int hi = lo + m_bins;       // Exclusive upper frequency bound
+    int const lo = -(m_bins / 2);
+    int const hi = lo + m_bins;       // Exclusive upper frequency bound
     int wp = (s_bins + 1) / 2; // Most-negative output bin
     if (wp == s_bins)
       wp = 0;                     // Handles s_bins == 1
@@ -924,13 +914,13 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
 	memset(&s_fdomain[wp], 0, count * sizeof *s_fdomain);
       } else {
 	// Valid source bins; stop at its array wrap or upper limit.
-	const int rp = q < 0 ? q + m_bins : q;
+	int const rp = q < 0 ? q + m_bins : q;
 	count = min(count,m_bins - rp);
 	count = min(count,hi - q);
 	if(slave->beam){
 	  // Special bins can occur only at the start of this span.
-	  const float complex alpha = slave->alpha;
-	  const float complex beta = slave->beta;
+	  float complex const alpha = slave->alpha;
+	  float complex const beta = slave->beta;
 	  int i = 0;
 	  if(rp == 0 || ((m_bins % 2) == 0 && rp == m_bins / 2)) {
 	    s_fdomain[wp] =  ((alpha+beta) * crealf(m_fdomain[rp]) + (alpha-beta) * cimagf(m_fdomain[rp]))  * s_response[wp];
@@ -950,13 +940,13 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
 	wp = 0;
     }
   } else if(master->in_type == COMPLEX && slave->out_type == REAL){
-    const int lo = -(m_bins / 2);
-    const int hi = lo + m_bins;
+    int const lo = -(m_bins / 2);
+    int const hi = lo + m_bins;
     int si = 0;
     while(si < s_bins){
       int count = s_bins - si;
-      const int positive = shift + si;
-      const int negative = shift - si;
+      int const positive = shift + si;
+      int const negative = shift - si;
       // -1 means this source contributes zero throughout the span.
       int rp = -1;
       int rn = -1;
@@ -1026,9 +1016,9 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
        Don't cross input DC as this doesn't seem useful; just blank the output
        For real inputs, set_filter scales +3dB to account for the half energy in the implicit negative spectrum
     */
-    const bool inverted = shift < 0;
-    const int lo = inverted ? 1 - m_bins : 0;
-    const int hi = inverted ? 1 : m_bins;  // Exclusive
+    bool const inverted = shift < 0;
+    int const lo = inverted ? 1 - m_bins : 0;
+    int const hi = inverted ? 1 : m_bins;  // Exclusive
     int wp = (s_bins+1) / 2;
     if(wp == s_bins)
       wp = 0;                          // Handles s_bins == 1
@@ -1048,11 +1038,11 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
 	// Stop before leaving the selected input range.
 	count = min(hi - q, count);
 	if(inverted){
-	  const int rp = -q;
+	  int const rp = -q;
 	  for (int i = 0; i < count; ++i)
 	    s_fdomain[wp + i] = conjf(m_fdomain[rp - i]) * s_response[wp + i];
 	} else {
-	  const int rp = q;
+	  int const rp = q;
 	  for (int i = 0; i < count; ++i)
 	    s_fdomain[wp + i] = m_fdomain[rp + i] * s_response[wp + i];
 	}
@@ -1067,7 +1057,7 @@ int execute_filter_output(struct filter_out * const slave,int const shift){
   if(slave->isb && slave->out_type == COMPLEX){
     // Unpack LSB and USB to I and Q
     // Needs a notch around DC to avoid ripple - need to add this
-    assert(malloc_usable_size(s_fdomain) >= s_bins * sizeof(*s_fdomain));
+    assert(malloc_usable_size(s_fdomain) >= s_bins * sizeof *s_fdomain);
     for(int p=1,dn=s_bins-1; p < s_bins/2; p++,dn--){
       assert(p >= 0 && p < s_bins);
       assert(dn >= 0 && dn < s_bins);
@@ -1129,7 +1119,7 @@ int delete_filter_output(struct filter_out *slave){
   FREE(slave->output_buffer.r);
   FREE(slave->response);
   FREE(slave->fdomain);
-  memset(slave,0,sizeof(*slave)); // Wipe it all
+  memset(slave,0,sizeof *slave); // Wipe it all
   return 0;
 }
 /* Set up a filter with a specified complex bandpass response
