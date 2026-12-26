@@ -511,9 +511,18 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case OUTPUT_ENCODING:
       {
-	enum encoding const encoding = decode_int(cp,optlen);
+	enum encoding encoding = decode_int(cp,optlen);
 	if(encoding < 0 || encoding >= UNUSED_ENCODING || encoding == AX25 || encoding == VOCODER_FRAMES)
 	  break;
+	enum encoding const sendable = sendable_encoding(encoding);
+	if(sendable != encoding){
+	  static bool warned;
+	  if(!warned)
+	    fprintf(stderr,"radiod built without 16-bit float: sending %s instead of %s\n",
+		    encoding_string(sendable),encoding_string(encoding));
+	  warned = true;
+	  encoding = sendable;
+	}
 
 	// Opus can handle only a certain set of sample rates, and it operates at 48K internally
 	if(encoding == OPUS && !legal_opus_samprate(chan->output.samprate))

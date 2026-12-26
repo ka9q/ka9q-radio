@@ -168,6 +168,7 @@ enum encoding encoding_from_pt(int type);
 int pt_from_info(int samprate,int channels,enum encoding);
 char const *encoding_string(enum encoding);
 enum encoding parse_encoding(char const *str);
+enum encoding sendable_encoding(enum encoding);
 uint8_t float_to_mulaw(float fsample);
 float mulaw_to_float(uint8_t ulaw);
 uint8_t float_to_alaw(float fsample);

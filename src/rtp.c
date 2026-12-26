@@ -10,6 +10,7 @@
 #include <math.h>
 #include <pthread.h>
 #include "rtp.h"
+#include "misc.h"
 
 struct pt_table PT_table[128] = {
 { 8000, 1, MULAW }, // 0
@@ -337,6 +338,21 @@ char const *encoding_string(enum encoding e){
   case VOCODER_FRAMES:
     return "vocoder-frames";
   }
+}
+// F16 needs a compiler with a 16-bit float type (misc.h HAS_FLOAT16): x86 gcc
+// gained _Float16 in version 12, so radiod built with gcc 11 (Ubuntu 22.04)
+// has no F16 output.  audio.c then sends nothing for an F16 channel while
+// its output keeps queueing, so radiod grows until the OOM killer takes it.
+// Such a build sends F32 of the same byte order instead; the channel's
+// status reports the encoding actually sent.
+enum encoding sendable_encoding(enum encoding e){
+#ifndef HAS_FLOAT16
+  if(e == F16LE)
+    return F32LE;
+  if(e == F16BE)
+    return F32BE;
+#endif
+  return e;
 }
 enum encoding parse_encoding(char const *str){
   if(strcasecmp(str,"s16be") == 0 || strcasecmp(str,"s16") == 0 || strcasecmp(str,"int") == 0)
