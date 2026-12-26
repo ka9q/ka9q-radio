@@ -456,7 +456,7 @@ ka9q-radio.pc: Makefile
 	@printf 'URL: https://github.com/ka9q/ka9q-radio\n' >> $@
 	@printf 'Version: %s\n' "$$(git describe --always --dirty --tags 2>/dev/null || echo unknown)" >> $@
 	@printf 'Cflags: %s\n' '-I$${includedir}/ka9q-radio -D_GNU_SOURCE=1 $(filter -I%,$(INCLUDES))' >> $@
-	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) -lfftw3f_threads -lfftw3f $(LDLIBS)' >> $@
+	@printf 'Libs: %s\n' '-L$${pkglibdir} -lstatus -ldsp -lradio $(filter -L%,$(LDFLAGS)) -lfftw3f_threads -lfftw3f -liniparser $(LDLIBS)' >> $@
 
 sine.c: makesine
 	./makesine > sine.c
