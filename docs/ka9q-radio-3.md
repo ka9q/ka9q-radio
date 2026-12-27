@@ -267,31 +267,31 @@ the AGC on, this value only sets the initial value before the AGC
 operates. It should be chosen to avoid either loud momentary bursts (from being set too high) or
 excessive gain recovery time (from being set too low).
 
-### envelope = on | off
+### envelope = yes | no
 
 Select the AM envelope detector
 (linear demodulator only). When 2 channels are selected, send the
 envelope detector to the right channel (see the discussion under
 **channels**). Linear only.
 
-### pll = on | off
+### pll = yes | no
 
 Linear demodulator only. Enable the
 phase lock loop. When enabled, the PLL will try to track a carrier to
 a nominal frequency of 0 Hz. This also enables the carrier squelch.
 
-### square = on | off
+### square = yes | no
 
 Linear demodulator only. Enables the
 PLL with a squaring operation in the feedback path. Useful for DSB-SC
-(Double Sideband AM with Suppressed Carrier). Implies **pll = on**.
+(Double Sideband AM with Suppressed Carrier). Implies **pll = yes**.
 
 ### pll-bw = 100
 
 Linear demodulator only. Sets the
 loop filter bandwidth of the PLL in Hz.
 
-### agc = on | off
+### agc = yes | no
 
 Linear demodulator only. Enables automatic gain control (AGC).
 
@@ -338,7 +338,7 @@ FM only. Enable digital-coded squelch for a standard three-digit octal DCS code,
 
 FM only. When non-zero, remove a CTCSS tone of this frequency (Hz, 60 to 260) from the output audio, before PCM or Opus encoding, so that recordings and listeners don't hear it. It is independent of `tone`: it doesn't enable tone squelch, and when both are set, tone and DCS squelch see the audio before the notch. Every receiver of the stream gets the filtered audio, so a client that detects the tone from the audio (such as *monitor*) may no longer detect it reliably; leave this off, or configure a second, unfiltered channel, where the tone is needed. `0` (the default) turns it off, which also overrides a preset that sets it. Not applied to wideband FM.
 
-### pacing = on | off
+### pacing = yes | no
 
 When on, add a delay after each transmitted Ethernet data packet to help avoid overrunning switches or hosts with
 insufficient buffering. This is useful only at high bit rates where multiple packets need to be sent during each frame time.

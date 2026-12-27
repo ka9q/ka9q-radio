@@ -98,15 +98,15 @@ unless you really need to.
 When **ttl = 0** (the default) the internal loopback interface is used automatically;
 it need not be specified here
 
-### dns = (optional, default off)
+### dns = (optional, default no)
 
 Set the global default for whether to use the Domain Name System (DNS) to resolve domain names in the *data* and *status*
 fields.
-The default (off) causes **radiod** to publish the specified name in the '.local' multicast DNS zone
+The default (no) causes **radiod** to publish the specified name in the '.local' multicast DNS zone
 along with an IPv4 multicast address in the 239.0.0.0/8 block generated from the
 name by a deterministic hash.
 
-Setting **dns = on** causes **radiod** to instead query
+Setting **dns = yes** causes **radiod** to instead query
 the domain name system for an existing name (by default, in the .local zone)
 and use the resulting IP address. This is primarily intended
 for sending an output stream to a regular (unicast) IP address, though the DNS entry
@@ -255,12 +255,12 @@ Don't confuse *fft-threads* with *fft-internal-threads*. *fft-threads* controls 
 *fft-internal-threads* controls how many threads each FFT uses to execute. Both are provided for local system tuning but I have
 rarely found *fft-internal-threads* to be very useful.
 
-### rtcp = (optional, default off)
+### rtcp = (optional, default no)
 
 Enable the Real Time Protcol (RTP) Control protocol. Incomplete and
 experimental; leave off for now.
 
-### sap = (optional, default off)
+### sap = (optional, default no)
 
 Enable the Session Announcement Protocol (SAP). Eventually this will
 make receiver streams visible to session browsers in applications such

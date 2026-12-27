@@ -281,7 +281,7 @@ static char const *Rx888_keys[] = {
   "agc-max-gain",           // ceiling for AGC-set VGA gain, dB (default 34)
   "att",                    // synonym for atten
   "atten",                  // fixed attenuator gain, dB. Either -10 or +10 is interprepted as 10 dB of attenuation
-  "blank",                  // ad-hoc impulse noise blanker for DG8NGN
+  "blank",                  // ad-hoc impulse noise blanker for DG8NGN, good for electric fences
   "cached",
   "clock-rate-log",         // Log measured sample rate every minute even when within tolerance
   "clock-step-logging",     // Master enable for the RX888 sample-loss/offset-step monitor (default off)
