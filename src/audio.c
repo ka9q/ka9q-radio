@@ -27,6 +27,11 @@
 // At much higher rates it will minimize the total packets sent every 20 ms
 #define BYTES_PER_PKT 1440 // 3 frames of 16-bit LPCM @ 12 kHz, a common value
 
+// PCM bytes per packet on channels with ttl = 0, which never leave the host: the loopback MTU
+// is 64 KB, so the Ethernet limit only multiplies packets. [global] loopback-pkt-bytes
+// Many receivers read at most 8192 bytes per datagram, RTP header included
+int Loopback_pkt_bytes = BYTES_PER_PKT;
+
 bool GetSockOptFailed = false;     // Have we issued this log message yet?
 static atomic_flag TempSendFailure = ATOMIC_FLAG_INIT;
 
@@ -391,21 +396,22 @@ static int max_frames(chan_t *chan){
   // The PCM modes are limited by the Ethenet MTU
   // Opus is essentially unlimited as it should never fill an ethernet (?)
   int max_frames_per_pkt = 0;
+  int const pkt_bytes = chan->output.ttl == 0 ? Loopback_pkt_bytes : BYTES_PER_PKT;
   switch(chan->output.encoding){
   default: // Just drop
     return 0;
   case S16BE:
   case S16LE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(int16_t) * chan->output.channels);
+    max_frames_per_pkt = pkt_bytes / (sizeof(int16_t) * chan->output.channels);
     break;
   case F32LE:
   case F32BE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(float) * chan->output.channels);
+    max_frames_per_pkt = pkt_bytes / (sizeof(float) * chan->output.channels);
     break;
 #ifdef HAS_FLOAT16
   case F16LE:
   case F16BE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(float16_t) * chan->output.channels);
+    max_frames_per_pkt = pkt_bytes / (sizeof(float16_t) * chan->output.channels);
     break;
 #endif
   case OPUS:
@@ -414,7 +420,7 @@ static int max_frames(chan_t *chan){
     break;
   case MULAW:
   case ALAW:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(uint8_t) * chan->output.channels);
+    max_frames_per_pkt = pkt_bytes / (sizeof(uint8_t) * chan->output.channels);
     break;
   }
   return max_frames_per_pkt;

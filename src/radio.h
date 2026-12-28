@@ -360,6 +360,7 @@ extern chan_t Template;
 extern int Channel_idle_timeout;
 extern int Ctl_fd;     // File descriptor for receiving user commands
 extern int Output_fd,Output_fd0;
+extern int Loopback_pkt_bytes; // PCM bytes per packet when ttl == 0
 extern int Output_fd_lo;
 extern struct sockaddr_storage Metadata_dest_socket; // Socket for main metadata
 extern int Verbose;

@@ -98,6 +98,16 @@ unless you really need to.
 When **ttl = 0** (the default) the internal loopback interface is used automatically;
 it need not be specified here
 
+### loopback-pkt-bytes = (optional, default 1440)
+
+The most PCM bytes **radiod** puts in one RTP packet on a channel with **ttl = 0**.
+Those packets never leave the host, so the Ethernet MTU behind the default does not
+apply to them, and larger packets mean fewer system calls for **radiod** and for every
+receiver. Channels with **ttl** above 0 always use 1440, and Opus is not affected.
+
+The range is 1440 to 65000. Every local receiver must be able to read a datagram this
+large; many read at most 8192 bytes, RTP header included, for which **8000** is safe.
+
 ### dns = (optional, default no)
 
 Set the global default for whether to use the Domain Name System (DNS) to resolve domain names in the *data* and *status*

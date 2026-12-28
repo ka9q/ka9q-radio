@@ -94,6 +94,7 @@ static char const *Global_keys[] = {
   "hardware",
   "iface",
   "lifetime",
+  "loopback-pkt-bytes",
   "mode-file",
   "mode",
   "overlap",
@@ -307,6 +308,13 @@ int loadconfig(char const *file){
   }
   N_worker_threads = config_getint(Configtable,GLOBAL,"fft-threads",DEFAULT_FFTW_THREADS); // variable owned by filter.c
   N_internal_threads = config_getint(Configtable,GLOBAL,"fft-internal-threads",DEFAULT_FFTW_INTERNAL_THREADS); // owned by filter.c
+  {
+    int const lb = config_getint(Configtable,GLOBAL,"loopback-pkt-bytes",Loopback_pkt_bytes);
+    if (lb < 1440 || lb > 65000)
+      fprintf(stderr, "loopback-pkt-bytes %d invalid (1440-65000), %d used\n", lb, Loopback_pkt_bytes);
+    else
+      Loopback_pkt_bytes = lb;
+  }
   RTCP_enable = config_getboolean(Configtable,GLOBAL,"rtcp",RTCP_enable);
   SAP_enable = config_getboolean(Configtable,GLOBAL,"sap",SAP_enable);
   {
