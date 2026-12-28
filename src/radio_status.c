@@ -512,6 +512,11 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case OUTPUT_ENCODING:
       {
 	enum encoding const encoding = decode_int(cp,optlen);
+#if !defined(HAS_FLOAT16)
+	// Ignore requests for 16-bit floating point when not supported
+	if(encoding == F16LE || encoding == F16BE)
+	  break;
+#endif
 	if(encoding < 0 || encoding >= UNUSED_ENCODING || encoding == AX25 || encoding == VOCODER_FRAMES)
 	  break;
 
