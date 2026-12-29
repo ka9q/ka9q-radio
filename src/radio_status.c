@@ -226,11 +226,11 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       {
 	if(chan->demod_type == SPECT_DEMOD || chan->demod_type == SPECT2_DEMOD)
 	  break; // Output samprate is automatically calculated, if used at all
-	int const new_sample_rate = round_samprate(decode_int(cp,optlen)); // Force to multiple of block rate
+	int const new_sample_rate = round_samprate(abs(decode_int(cp,optlen))); // non-negative
 	// Also refuse rates above the front end's own sample rate, which can't carry any more signal.
 	// The filter sizes grow with the rate, and set_filter() puts an M-float Kaiser window on the
 	// demod thread's stack: 2 GHz (M ~ 10 million) ran far off the stack and crashed radiod
-	if(new_sample_rate <= 0 || new_sample_rate > chan->frontend->samprate)
+	if(new_sample_rate == 0 || new_sample_rate > chan->frontend->samprate)
 	  break; // invalid; anything over INT_MAX comes out negative
 	if(Verbose)
 	  fprintf(stderr,"%s change samprate %'u -> %'u\n",chan->name,chan->output.samprate,new_sample_rate);
@@ -280,33 +280,36 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	}
       }
       break;
+      //
     case LOW_EDGE: // Hz
       {
+	// Don't compare with max_IF since they can be set in arbitrary order; enforce max_IF > min_IF later
 	float const f = decode_float(cp,optlen);
-	if(isnan(f) || !isfinite(f) || f > chan->filter.max_IF)
+	if(isnan(f) || !isfinite(f))
 	  break;
 	chan->filter.min_IF = max(f,-(float)chan->output.samprate/2);
       }
       break;
     case HIGH_EDGE: // Hz
       {
+	// Don't compare with min_IF since they can be set in arbitrary order; enforce max_IF > min_IF later
 	float const f = decode_float(cp,optlen);
-	if(isnan(f) || !isfinite(f) || f < chan->filter.min_IF)
+	if(isnan(f) || !isfinite(f))
 	  break;
 	chan->filter.max_IF = min(f,(float)chan->output.samprate/2);
       }
       break;
-    case KAISER_BETA: // dimensionless, always 0 or positive
+    case KAISER_BETA: // dimensionless
       {
-	float const f = fabsf(decode_float(cp,optlen));
+	float const f = fabsf(decode_float(cp,optlen)); // non-negative
 	if(isnan(f) || !isfinite(f))
 	  break;
 	chan->filter.kaiser_beta = f;
       }
       break;
-    case FILTER2_KAISER_BETA: // dimensionless, always 0 or positive
+    case FILTER2_KAISER_BETA: // dimensionless
       {
-	float const f = fabsf(decode_float(cp,optlen));
+	float const f = fabsf(decode_float(cp,optlen)); // non-negative
 	if(isnan(f) || !isfinite(f))
 	  break;
 	chan->filter2.kaiser_beta = f;
@@ -331,12 +334,12 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case THRESH_EXTEND:
       chan->fm.threshold = decode_bool(cp,optlen);
       break;
-    case HEADROOM: // dB -> voltage, always negative dB
+    case HEADROOM: // dB -> voltage, never positive
       {
-	float const f = decode_float(cp,optlen);
+	float const f = -fabsf(decode_float(cp,optlen)); // non-positive
 	if(isnan(f) || !isfinite(f))
 	  break;
-	chan->output.headroom = dB2voltage(-fabsf(f));
+	chan->output.headroom = dB2voltage(f);
       }
       break;
     case AGC_ENABLE:
@@ -353,10 +356,10 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case AGC_HANGTIME: // seconds
       {
-	float const f = decode_float(cp,optlen);
+	float const f = fabsf(decode_float(cp,optlen)); // non-negative
 	if(isnan(f) || !isfinite(f))
 	  break;
-	chan->linear.hangtime = fabsf(f);
+	chan->linear.hangtime = f;
       }
       break;
     case AGC_RECOVERY_RATE: // dB/sec -> amplitude / block times, always positive
@@ -380,8 +383,8 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case PLL_BW:
       {
-	float const f = decode_float(cp,optlen); // Always 0 or positive
-	if(isnan(f) || !isfinite(f))
+	float const f = fabsf(decode_float(cp,optlen)); // positive
+	if(isnan(f) || !isfinite(f) || f == 0)
 	  break;
 	chan->pll.loop_bw = fabsf(f);
       }
@@ -397,7 +400,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case OUTPUT_CHANNELS: // int
       {
-	int const i = decode_int(cp,optlen);
+	int const i = abs(decode_int(cp,optlen)); // non-negative
 	if((i == 1 || i == 2) && i != chan->output.channels){
 	  send_output(chan, NULL, 0, false); // flush
 	  chan->output.channels = i;
@@ -427,8 +430,8 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case RESOLUTION_BW:
       {
-	float const x = fabsf(decode_float(cp,optlen));
-	if(isnan(x) || !isfinite(x) || x == chan->spectrum.rbw)
+	float const x = fabsf(decode_float(cp,optlen)); // positive
+	if(isnan(x) || !isfinite(x) || x == chan->spectrum.rbw || x == 0)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin bw %'.1lf -> %'.1lf Hz\n",chan->name,chan->spectrum.rbw,x);
@@ -437,8 +440,8 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case BIN_COUNT:
       {
-	int const x = abs(decode_int(cp,optlen));
-	if(x <= 0 || x == chan->spectrum.bin_count)
+	int const x = abs(decode_int(cp,optlen)); // non-negative
+	if(x == 0 || x == chan->spectrum.bin_count)
 	  break;
 	if(Verbose > 1)
 	  fprintf(stderr,"%s bin count %d -> %d\n",chan->name,chan->spectrum.bin_count,x);
@@ -447,7 +450,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case CROSSOVER:
       {
-	float const x = fabsf(decode_float(cp,optlen));
+	float const x = fabsf(decode_float(cp,optlen)); // non-negative
 	if(isnan(x) || !isfinite(x))
 	  break;
 	chan->spectrum.crossover = x;
@@ -455,15 +458,15 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case WINDOW_TYPE:
       {
-	enum window_type const i = decode_int(cp,optlen);
-	if(i < 0 || i >=  N_WINDOW)
+	enum window_type const i = abs(decode_int(cp,optlen)); // non-negative
+	if(i >=  N_WINDOW)
 	  break;
 	chan->spectrum.window_type = i;
       }
       break;
     case SPECTRUM_SHAPE: // Kaiser or gaussian
       {
-	float const x = fabsf(decode_float(cp,optlen)); // always positive
+	float const x = fabsf(decode_float(cp,optlen)); // non-negative
 	if(isnan(x) || !isfinite(x))
 	  break;
 	chan->spectrum.shape = x;
@@ -471,8 +474,8 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case SPECTRUM_AVG:
       {
-	int x = abs(decode_int(cp,optlen));
-	if(x <= 0)
+	int x = abs(decode_int(cp,optlen)); // non-negative
+	if(x == 0)
 	  x = 1; // Minimum 1
 	if(chan->spectrum.rbw > chan->spectrum.crossover && chan->spectrum.fft_n > 0){
 	  // Clip to amount available in the A/D ring buffer
@@ -484,24 +487,24 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
 	chan->spectrum.fft_avg = x;
       }
       break;
-    case SPECTRUM_BASE:
+    case SPECTRUM_BASE: // dB, can be negative
       {
 	float x = decode_float(cp,optlen);
 	if(!isnan(x) && isfinite(x))
 	  chan->spectrum.base = x;
       }
       break;
-    case SPECTRUM_STEP:
+    case SPECTRUM_STEP: // non-negative
       {
-	float x = decode_float(cp,optlen);
+	float x = fabsf(decode_float(cp,optlen));
 	if(!isnan(x) && isfinite(x))
 	  chan->spectrum.step = x;
       }
       break;
-    case SPECTRUM_OVERLAP:
+    case SPECTRUM_OVERLAP: // non-negative
       {
-	float const x = decode_float(cp, optlen);
-        if (isnan(x) || !isfinite(x) || x < 0 || x >= 1)
+	float const x = fabsf(decode_float(cp, optlen));
+        if (isnan(x) || !isfinite(x) || x >= 1)
           break;
 	chan->spectrum.overlap = x;
       }
@@ -557,7 +560,7 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case RF_ATTEN:
       {
-	float const x = decode_float(cp,optlen);
+	float const x = fabsf(decode_float(cp,optlen));
 	if(isnan(x) || !isfinite(x) || chan->frontend->atten == NULL)
 	  break;
 	(*chan->frontend->atten)(chan->frontend,x);
@@ -573,18 +576,18 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       break;
     case MAXDELAY:
       {
-	int const i = decode_int(cp,optlen);
-	if(i < -12 || i > 12)
+	int const i = abs(decode_int(cp,optlen));
+	if(i > 12)
 	  break;
-	chan->output.maxdelay = abs(i);
+	chan->output.maxdelay = i;
       }
       break;
     case FILTER2:
       {
-	int const i = decode_int(cp,optlen);
-	if(i < -10 || i > 10)
+	int const i = abs(decode_int(cp,optlen));
+	if(i > 10)
 	  break;
-	chan->filter2.blocking = abs(i);
+	chan->filter2.blocking = i;
       }
       break;
     case OUTPUT_DATA_DEST_SOCKET:
@@ -597,14 +600,20 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
       }
       break;
     case LIFETIME:
-      chan->lifestart = chan->lifetime = decode_int(cp,optlen);
+      chan->lifestart = chan->lifetime = abs(decode_int(cp,optlen));
       break;
     default:
       break;
     }
     cp += optlen;
   }
-  // Run-time channels get the same sweep check as configured ones, once per packet, before any restart:
+  // Ensure max_IF > min_IF since they can be set in any order
+  if(chan->filter.min_IF > chan->filter.max_IF){
+    float const tmp = chan->filter.min_IF;
+    chan->filter.min_IF = chan->filter.max_IF;
+    chan->filter.max_IF = tmp;
+  }
+  // Run-time channells get the same sweep check as configured ones, once per packet, before any restart:
   // it refuses a sweep on a non-linear demod (fm, wfm and spectrum also call downconvert()) and a steep ramp
   if(sweep_touched || chan->demod_type != old.demod_type || chan->output.samprate != old.output.samprate)
     check_sweep(chan);
