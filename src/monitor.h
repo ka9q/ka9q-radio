@@ -26,10 +26,12 @@
 #define BINDEX(a,b) (((a) + (b)) & (BUFFERSIZE - 1))
 
 
-// 8192 frames is 170.66 ms @ 48 kHz
+// 32768 frames is 682.66 ms @ 48 kHz
 // Be careful with opus at high sample rates
 // Should be OK for any PCM format because they're kept to less than one ethernet MTU and they don't expand with decoding
-#define BBSIZE (8192)
+#define BBSIZE (32768)
+// Worst case: mono A-law or μ-law decodes to one float per payload byte.
+_Static_assert(2 * BBSIZE >= PKTSIZE, "PCM decode buffer too small");
 struct session {
   // atomics examined by the callback without locking
   _Atomic bool inuse;

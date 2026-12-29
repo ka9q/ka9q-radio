@@ -22,10 +22,7 @@
 #include "radio.h"
 #include "import.h"
 
-// byte count to fit in Ethernet MTU
-// For lower sample rates this won't matter at all
-// At much higher rates it will minimize the total packets sent every 20 ms
-#define BYTES_PER_PKT 1440 // 3 frames of 16-bit LPCM @ 12 kHz, a common value
+#define HEADER_BYTES 60    // allow this many bytes for IP, UDP and RTP headers
 
 bool GetSockOptFailed = false;     // Have we issued this log message yet?
 static atomic_flag TempSendFailure = ATOMIC_FLAG_INIT;
@@ -36,7 +33,7 @@ static atomic_flag Opus_version_logged = ATOMIC_FLAG_INIT;
 
 static inline void sanity_check(float const *buf, int count);
 static int setup_opus(chan_t *chan);
-static int max_frames(chan_t *chan);
+static int max_frames(chan_t const *chan);
 static void skip_frames(chan_t *chan,int frames);
 
 // Send PCM output on stream; # of channels implicit in chan->output.channels
@@ -387,25 +384,30 @@ static int setup_opus(chan_t *chan){
   }
   return 0;
 }
-static int max_frames(chan_t *chan){
+static int max_frames(chan_t const *chan){
   // The PCM modes are limited by the Ethenet MTU
   // Opus is essentially unlimited as it should never fill an ethernet (?)
+  int const mtu = chan->output.ttl == 0 ? Loopback_MTU : Physical_MTU;
+  // cap for now, assuming IPv4/IPv6; may grow later with AF_LOCAL sockets
+  int const bytes_per_packet = (mtu > 65535 ? 65535 : mtu) - HEADER_BYTES;
+
+  assert(bytes_per_packet > 0);
   int max_frames_per_pkt = 0;
   switch(chan->output.encoding){
   default: // Just drop
     return 0;
   case S16BE:
   case S16LE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(int16_t) * chan->output.channels);
+    max_frames_per_pkt = bytes_per_packet / (sizeof(int16_t) * chan->output.channels);
     break;
   case F32LE:
   case F32BE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(float) * chan->output.channels);
+    max_frames_per_pkt = bytes_per_packet / (sizeof(float) * chan->output.channels);
     break;
 #ifdef HAS_FLOAT16
   case F16LE:
   case F16BE:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(float16_t) * chan->output.channels);
+    max_frames_per_pkt = bytes_per_packet / (sizeof(float16_t) * chan->output.channels);
     break;
 #endif
   case OPUS:
@@ -414,7 +416,7 @@ static int max_frames(chan_t *chan){
     break;
   case MULAW:
   case ALAW:
-    max_frames_per_pkt = BYTES_PER_PKT / (sizeof(uint8_t) * chan->output.channels);
+    max_frames_per_pkt = bytes_per_packet / (sizeof(uint8_t) * chan->output.channels);
     break;
   }
   return max_frames_per_pkt;

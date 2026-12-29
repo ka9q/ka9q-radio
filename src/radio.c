@@ -408,16 +408,19 @@ int loadconfig(char const *file){
      At the moment, elicited status messages are always sent with TTL > 0 on the status group (check this!)
   */
   Output_fd = output_mcast(&Frontend.metadata_dest_socket, Default_mcast_iface, 1, ip_tos); // non-zero; should we support a user specified value?
-  if(Output_fd < 0)
+  if(Output_fd < 0){
     fprintf(stderr,"can't create output socket(s): %s\n",strerror(errno));
+    exit(EX_TEMPFAIL); // systemd restart
+  }
+  Physical_MTU = iface_mtu(Default_mcast_iface, AF_INET, 1); // MTU for packets going typically to Ethernet (what about IPv6?)
 
   Output_fd0 = output_mcast(&Frontend.metadata_dest_socket, Default_mcast_iface, 0, ip_tos);
   if(Output_fd0 < 0){
     fprintf(stderr,"can't create output socket(s): %s\n",strerror(errno));
-
-    if(Output_fd < 0 || Output_fd0 < 0)
-      exit(EX_TEMPFAIL); // let systemd restart us
+    exit(EX_TEMPFAIL);
   }
+  Loopback_MTU = iface_mtu(NULL, Frontend.metadata_dest_socket.ss_family, 0); // TTL = 0 forces loopback interface
+
   // Set up the hardware early, in case it fails
   const char * const hardware = config_getstring(Configtable,GLOBAL,"hardware",NULL);
   if(hardware == NULL){

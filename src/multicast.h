@@ -14,11 +14,14 @@ char const *formatsock(void const *, bool);
 char *formataddr(char *result, int size, void const *s);
 
 extern char const *Default_mcast_iface;
+extern int Loopback_MTU;
+extern int Physical_MTU;
 
 int setup_mcast(char const *source, struct sockaddr *, char const *target, struct sockaddr *, bool output, int ttl, int tos, uint16_t offset, int tries);
 static inline int setup_mcast_in(char const *source, struct sockaddr *source_sock, char const *target, struct sockaddr *sock, uint16_t offset, int tries){
   return setup_mcast(source,source_sock,target,sock,0,0,0,offset,tries);
 }
+int iface_mtu(char const *iface, int family, int ttl);
 int join_group(int fd, struct sockaddr const * const source, struct sockaddr const * const sock,  char const * const iface);
 int output_mcast(void const * const s, char const * const iface, int const ttl, int const tos);
 int listen_mcast(void const *source, void const *sock, char const *iface);

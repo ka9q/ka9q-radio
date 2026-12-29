@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <sysexits.h>
+#include <netinet/in.h>
 
 #if defined(linux)
 #include <linux/if_packet.h>
@@ -34,6 +35,9 @@
 #include "timing.h"
 #include "multicast.h"
 #include "rtp.h"
+
+int Loopback_MTU;
+int Physical_MTU;
 
 static int Loopback_index = 0;
 static char Loopback_name[IFNAMSIZ];
@@ -54,7 +58,6 @@ static uint32_t ElfHashString(char const *s);
 
 // This is a bit messy. Is there a better way?
 char const *Default_mcast_iface;
-
 
 // Set up multicast socket for input or output
 
@@ -112,7 +115,6 @@ int output_mcast(void const * const group, char const * const iface, int const t
     fprintf(stderr,"output_mcast unsupported group address family %d\n",group_sock->sa_family);
     return -1;
   }
-
   int fd = socket(group_sock->sa_family, SOCK_DGRAM, 0);
   if(fd == -1)
     return -1;
@@ -162,7 +164,6 @@ int output_mcast(void const * const group, char const * const iface, int const t
      We avoid that by subscribing to our own multicasts.
      We don't listen on output sockets so we don't need to specify SSM
   */
-
   if(ttl <= 0){
     // Ignore iface; listen and send on loopback
     (void)loopback_index(); // Also sets Loopback_name
@@ -553,6 +554,7 @@ int setportnumber(void *s, uint16_t port){
 
 // Get the name and index of the loopback interface
 // Try to set multicast flag,  though this requires network admin privileges
+// Should accept AF_INET/AF_INET6 as an arg since the indices may be different, but unlikely
 static int loopback_index(void){
   if(Loopback_index > 0)
     return Loopback_index;
@@ -1065,4 +1067,114 @@ static uint32_t fnv1hash(const uint8_t *s,size_t length){
     hash ^= *s++;
   }
   return hash;
+}
+// (Try to) return the MTU for the specified protocol family and TTL
+// iface is optional, if null the routing table is consulted
+int iface_mtu(char const *iface, int family, int ttl){
+  if(ttl == 0 && (family == AF_INET || family == AF_INET6)){
+    // Look at loopback interface
+    (void)loopback_index(); // Also sets Loopback_name
+    iface = Loopback_name; // Drop through with interface forced to loopback
+  }
+  if(iface != NULL && strlen(iface) > 0){
+    // Find MTU of specified interface
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if(s == -1){
+      fprintf(stderr,"socket failed: %s\n",strerror(errno));
+      return 1500;
+    }
+    struct ifreq ifr = {0};
+    strlcpy(ifr.ifr_name, iface, sizeof ifr.ifr_name);
+    int ret = ioctl(s, SIOCGIFMTU, &ifr);
+    close(s);
+    if(ret == 0)
+      return ifr.ifr_mtu;
+    else {
+      fprintf(stderr,"SIOCGIFMTU failed: %s\n",strerror(errno));
+      return 1500; // reasonable default
+    }
+  }
+  // TTL > 0 and interface unspecified. Find the multicast interface for a test address
+  switch(family){
+  case AF_INET:
+    {
+#ifdef __APPLE__
+      // Too much of a pain in the ass to actually look for the route MTU
+      return 1500;
+#else
+      struct sockaddr_in test_target = {0};
+      test_target.sin_family = AF_INET;
+      int r = inet_pton(AF_INET, "239.1.1.1", &test_target.sin_addr);
+      if(r < 1){
+	fprintf(stderr,"inet_pton error\n");
+	return 1500;
+      }
+      int t = socket(family, SOCK_DGRAM, 0);
+      if(connect(t, (struct sockaddr *)&test_target, sizeof test_target) != 0){
+	fprintf(stderr,"connect attempt to get MTU failed: %s\n",strerror(errno));
+	close(t);
+	return 1500;
+      }
+      int mtu;
+      socklen_t len = sizeof mtu;
+      if(getsockopt(t, IPPROTO_IP, IP_MTU, &mtu, &len) == -1){
+	fprintf(stderr,"getsockopt attempt to get MTU failed: %s\n",strerror(errno));
+	close(t);
+	return 1500;
+      }
+      close(t);
+      return mtu;
+#endif
+    }
+    break;
+  case AF_INET6:
+    {
+#ifdef __APPLE__
+      return 1280; // Too much of a pain in the ass to do right
+#else
+      struct sockaddr_in6 test_target = {0};
+      test_target.sin6_family = AF_INET6;
+      int r = inet_pton(family, "ff15::1234", &test_target.sin6_addr);
+      if(r < 1){
+	fprintf(stderr,"inet_pton error\n");
+	return 1280;
+      }
+      int t = socket(family, SOCK_DGRAM, 0);
+      if(connect(t, (struct sockaddr *)&test_target, sizeof test_target) != 0){
+	fprintf(stderr,"connect attempt to get MTU failed: %s\n",strerror(errno));
+	close(t);
+	return 1280;
+      }
+      int mtu;
+      socklen_t len = sizeof mtu;
+      if(getsockopt(t, IPPROTO_IPV6, IPV6_MTU, &mtu, &len) == -1){
+	fprintf(stderr,"getsockopt attempt to get MTU failed: %s\n",strerror(errno));
+	mtu = 1280;
+      }
+      close(t);
+      return mtu;
+#endif
+    }
+    break;
+  case AF_LOCAL:
+    {
+      int s = socket(family, SOCK_DGRAM, 0);
+      if(s == -1){
+	fprintf(stderr,"socket attempt failed: %s\n",strerror(errno));
+	return 1500;
+      }
+      int mtu;
+      socklen_t len = sizeof mtu;
+      int ret = getsockopt(s, SOL_SOCKET, SO_SNDBUF, &mtu, &len);
+      close(s);
+      if(ret != 0){
+	fprintf(stderr,"getsockopt attempt to get MTU failed: %s\n",strerror(errno));
+	return 1500;
+      } else
+	return mtu - 32;
+    }
+    break;
+  default:
+    return 0;
+  }
 }
