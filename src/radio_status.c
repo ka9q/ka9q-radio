@@ -512,6 +512,10 @@ bool decode_radio_commands(chan_t * const chan,uint8_t const * const buffer,int 
     case STATUS_INTERVAL:
       chan->status.output_interval = abs(decode_int(cp,optlen));
       break;
+    case OUTPUT_TTL:
+      // Zero or nonzero is all that matters; the output functions use it to pick Output_fd0 (loopback only) or Output_fd
+      chan->output.ttl = decode_int(cp,optlen) != 0;
+      break;
     case OUTPUT_ENCODING:
       {
 	enum encoding const encoding = decode_int(cp,optlen);
