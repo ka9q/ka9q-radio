@@ -285,76 +285,76 @@ int main(int argc,char *argv[]){
   int opus_application = 0;
   int received_channels = 0;
 
-  uint32_t sent_tag = 0;
+  // Encode once so a delayed reply to any transmission matches this command.
+  uint32_t const sent_tag = arc4random();
+  uint8_t cmd_buffer[PKTSIZE];
+  uint8_t *bp = cmd_buffer;
+  *bp++ = 1; // Generate command packet
+  encode_int32(&bp,COMMAND_TAG,sent_tag);
+  encode_int32(&bp,OUTPUT_SSRC,Ssrc);
+  if(Lifetime >= 0)
+    encode_int32(&bp,LIFETIME,Lifetime);
+
+  if(Mode != NULL)
+    encode_string(&bp,PRESET,Mode,strlen(Mode));
+
+  if(Samprate != 0)
+    encode_int(&bp,OUTPUT_SAMPRATE,lrint(Samprate));
+
+  if(Channels != 0)
+    encode_int(&bp,OUTPUT_CHANNELS,Channels);
+
+  if(Buffer != -1)
+    encode_int(&bp,MAXDELAY,Buffer);
+
+  if(Low != INFINITY)
+    encode_float(&bp,LOW_EDGE,Low);
+
+  if(High != INFINITY)
+    encode_float(&bp,HIGH_EDGE,High);
+
+  if(Frequency != INFINITY)
+    encode_double(&bp,RADIO_FREQUENCY,Frequency); // Hz
+  if(Gain != INFINITY){
+    encode_float(&bp,GAIN,Gain);
+    encode_bool(&bp,AGC_ENABLE,false); // Turn off AGC for manual gain
+  } else if(Agc_enable == 1)
+    encode_bool(&bp,AGC_ENABLE,true);
+
+  if(Encoding == OPUS_VOIP){
+    // Special case: ordinary opus + OPUS_APPLICATION_VOIP option
+    encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_VOIP);
+    encode_int(&bp,OUTPUT_ENCODING,OPUS);
+  } else if(Encoding == OPUS){
+    encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_AUDIO);
+    encode_int(&bp,OUTPUT_ENCODING,OPUS);
+  } else if(Encoding != NO_ENCODING)
+    encode_int(&bp,OUTPUT_ENCODING,Encoding);
+
+  if(RFgain != INFINITY)
+    encode_float(&bp,RF_GAIN,RFgain);
+  if(RFatten != INFINITY)
+    encode_float(&bp,RF_ATTEN,RFatten);
+
+  if(Destination_socket.ss_family != 0)
+    encode_socket(&bp,OUTPUT_DATA_DEST_SOCKET,&Destination_socket);
+
+  if(!isnan(Sweep_rate))
+    encode_double(&bp, SWEEP_RATE, Sweep_rate);
+  if(!isnan(Sweep_start))
+    encode_double(&bp, SWEEP_START, Sweep_start);
+  if(!isnan(Sweep_duration))
+    encode_double(&bp, SWEEP_DURATION, Sweep_duration);
+  if(!isnan(Sweep_period))
+    encode_double(&bp, SWEEP_PERIOD, Sweep_period);
+
+  encode_eol(&bp);
+  size_t const cmd_len = bp - cmd_buffer;
+  socklen_t const slen = Control_address.ss_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
+
   while(true){
     // (re)send command until we get a response;
     if(gps_time_ns() >= last_command_time + BILLION/10){ // Rate limit command packets to 10 Hz
-      uint8_t cmd_buffer[PKTSIZE];
-      uint8_t *bp = cmd_buffer;
-      *bp++ = 1; // Generate command packet
-      sent_tag = arc4random();
-      encode_int32(&bp,COMMAND_TAG,sent_tag);
-      encode_int32(&bp,OUTPUT_SSRC,Ssrc);
-      if(Lifetime >= 0)
-	encode_int32(&bp,LIFETIME,Lifetime);
-
-      if(Mode != NULL)
-	encode_string(&bp,PRESET,Mode,strlen(Mode));
-
-      if(Samprate != 0)
-	encode_int(&bp,OUTPUT_SAMPRATE,lrint(Samprate));
-
-      if(Channels != 0)
-	encode_int(&bp,OUTPUT_CHANNELS,Channels);
-
-      if(Buffer != -1)
-	encode_int(&bp,MAXDELAY,Buffer);
-
-      if(Low != INFINITY)
-	encode_float(&bp,LOW_EDGE,Low);
-
-      if(High != INFINITY)
-	encode_float(&bp,HIGH_EDGE,High);
-
-      if(Frequency != INFINITY)
-	encode_double(&bp,RADIO_FREQUENCY,Frequency); // Hz
-      if(Gain != INFINITY){
-	encode_float(&bp,GAIN,Gain);
-	encode_bool(&bp,AGC_ENABLE,false); // Turn off AGC for manual gain
-      } else if(Agc_enable == 1)
-	encode_bool(&bp,AGC_ENABLE,true);
-
-      if(Encoding == OPUS_VOIP){
-	// Special case: ordinary opus + OPUS_APPLICATION_VOIP option
-	// Leave Encoding alone, we may have to send this again
-	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_VOIP);
-	encode_int(&bp,OUTPUT_ENCODING,OPUS);
-      } else if(Encoding == OPUS){
-	encode_int(&bp,OPUS_APPLICATION,OPUS_APPLICATION_AUDIO);
-	encode_int(&bp,OUTPUT_ENCODING,OPUS);
-      } else if(Encoding != NO_ENCODING)
-	encode_int(&bp,OUTPUT_ENCODING,Encoding);
-
-      if(RFgain != INFINITY)
-	encode_float(&bp,RF_GAIN,RFgain);
-      if(RFatten != INFINITY)
-	encode_float(&bp,RF_ATTEN,RFatten);
-
-      if(Destination_socket.ss_family != 0)
-	encode_socket(&bp,OUTPUT_DATA_DEST_SOCKET,&Destination_socket);
-
-      if(!isnan(Sweep_rate))
-	encode_double(&bp, SWEEP_RATE, Sweep_rate);
-      if(!isnan(Sweep_start))
-	encode_double(&bp, SWEEP_START, Sweep_start);
-      if(!isnan(Sweep_duration))
-	encode_double(&bp, SWEEP_DURATION, Sweep_duration);
-      if(!isnan(Sweep_period))
-	encode_double(&bp, SWEEP_PERIOD, Sweep_period);
-
-      encode_eol(&bp);
-      ssize_t cmd_len = bp - cmd_buffer;
-      socklen_t const slen = Control_address.ss_family == AF_INET ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6);
       if(sendto(Control_sock, cmd_buffer, cmd_len, 0,(struct sockaddr *)&Control_address, slen) == -1)
 	perror("command send");
 
